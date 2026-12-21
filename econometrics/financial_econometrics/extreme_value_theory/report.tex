@@ -1,0 +1,162 @@
+\documentclass[11pt]{article}
+\usepackage{../../../qmreport}
+
+\qmsubject{Econometrics}
+\qmtitle{Extreme Value Theory}
+\qmsubtitle{How do I estimate the risk of a daily SPY loss that rarely appears in the data?}
+
+\begin{document}
+\qmmaketitle
+
+\begin{keyresult}[What I built]
+I fit a generalized Pareto distribution to losses above a threshold and varied the threshold to
+check the sensitivity of the tail estimate. To forecast risk one day ahead, I fit a GARCH model
+first. I fit the Pareto tail to standardized losses and converted its quantile back into a loss
+using the volatility forecast. The rolling 99\% value-at-risk forecast had 79 breaches in 7,509
+days, against 75.1 expected.
+\end{keyresult}
+
+\section{The problem}
+
+Risk measures at 99\% and 99.9\% depend on the largest losses, and there are few of
+them. A normal distribution makes
+these losses much too rare. Extreme value theory (EVT) gives a distribution for the tail
+alone:
+\begin{itemize}
+  \item the largest loss in each block of days follows approximately the \textbf{GEV} distribution
+        $G(x) = \exp\{-(1 + \xi(x-\mu)/\sigma)^{-1/\xi}\}$;
+  \item the excess of a loss over a high threshold $u$ follows approximately the \textbf{generalized Pareto
+        distribution (GPD)} $P(L - u \le y \mid L > u) = 1 - (1 + \xi
+        y/\beta)^{-1/\xi}$.
+\end{itemize}
+Both have the same shape $\xi$. For $\xi > 0$ the tail falls like a power, $P(L > x)
+\approx c\,x^{-1/\xi}$.
+
+With $N_u$ of $n$ losses above $u$, the GPD gives
+\[
+\mathrm{VaR}_q = u + \frac{\beta}{\xi}\left[\left(\frac{n(1-q)}{N_u}\right)^{-\xi} - 1\right], \qquad
+\mathrm{ES}_q = \frac{\mathrm{VaR}_q}{1-\xi} + \frac{\beta - \xi u}{1-\xi}.
+\]
+The GEV and GPD fits are maximum likelihood. The tests check them against
+\texttt{scipy}.
+
+\section{Data}
+
+\qmtable{data_summary}{SPY daily losses, $-100\ln(P_t/P_{t-1})$ of the adjusted close.}
+
+The excess kurtosis is 11.4. The largest loss is 11.59\%, on 2020-03-16.
+
+\section{Choosing the threshold}
+
+\qmfigure{threshold_choice}{Left: the mean excess $e(u) = E[L - u \mid L > u]$. Right: the Hill and GPD estimates of
+$\xi$ from the $k$ largest losses. The dashed lines mark the choice, $k = 200$.}
+
+For a GPD tail, the mean excess is a straight line with slope $\xi/(1-\xi)$. In
+Figure~\ref{fig:threshold_choice} it
+rises almost linearly from about 1\% to 2.5\%; above 2.5\% it is steeper and noisy. The
+Hill estimate is about 0.33 for
+$k$ from 100 to 200 and then drifts up, because it assumes an exact power law. The GPD estimate is noisy below
+$k = 100$ and falls slowly above $k = 250$. This report uses $k = 200$: the threshold is 2.46\% (the top 2.4\% of days),
+and $\xi = 0.27$, a tail index of about 3.7.
+
+\section{Tail risk measures from the full sample}
+
+\qmtable{tail_measures}{VaR and ES (\% loss) from the full sample. Shape $\xi$: $1/\nu$ for the Student-t.}
+
+\begin{itemize}
+  \item \textbf{The normal fails in the tail.} Its 99.9\% VaR and ES are less than half of the empirical values.
+  \item \textbf{The GPD is stable.} With 100, 200, or 400 exceedances, the 99\% VaR is 3.28\% to 3.34\% and the 99.9\%
+        VaR is 6.73\% to 6.84\%, close to the empirical values.
+  \item \textbf{The Student-t fitted to all days} has 2.76 degrees of freedom. It fits the body of the distribution,
+        so its tail is too heavy: its 99.9\% ES is 12.55\%, against 8.91\% empirical.
+\end{itemize}
+
+\qmfigure{tail_fit}{The empirical tail of the daily loss (log-log scale), the GPD with $k = 200$, and the normal.}
+
+\qmtable{return_levels}{The 21-day maximum loss exceeded on average once per return period, from the GEV on 405 block
+maxima and from the GPD with independent days.}
+
+The GEV on 21-day block maxima gives $\xi = 0.19$, smaller than the GPD's 0.27, and
+lower return levels
+(Table~\ref{tab:return_levels}). The GPD conversion assumes independent days. Large losses come in clusters, so the
+largest loss of a block is smaller than independent days would give. Over 33 years, 8
+daily losses were above the
+10-year GEV level of 7.47\%, and 1 was above the 50-year level.
+
+\section{Conditional EVT: a rolling VaR backtest}
+
+Volatility clusters (the volatility forecasting project), so a fixed VaR is too low in a
+crisis and too high in calm times. Conditional EVT
+(McNeil and Frey, 2000) has 2 steps:
+\begin{enumerate}
+  \item Fit GJR-GARCH with normal innovations by quasi-maximum likelihood, and divide each loss by its GARCH
+        volatility.
+  \item Fit a GPD to the 100 largest standardized losses. Scale its VaR and ES by tomorrow's GARCH volatility.
+\end{enumerate}
+Five methods forecast the 1-day VaR and ES: historical simulation, a GPD on the raw
+losses (unconditional EVT),
+GJR-GARCH with normal or Student-t quantiles, and conditional EVT. Each refits every 21
+days on the last 1,000 days;
+the GARCH volatility updates every day. A binomial test compares the number of breaches
+with the expected number.
+
+\qmtable{backtest}{Out-of-sample VaR breaches, 1997-01-15 to 2026-11-18 (7,509 days). Loss / ES: the mean loss divided by
+the ES forecast on the breach days.}
+
+\begin{itemize}
+  \item \textbf{At 99\%, only conditional EVT passes}: 79 breaches against 75.1 expected ($p = 0.64$). GARCH-normal
+        has the right timing but thin-tailed shocks (2.41\%). Historical simulation
+        (1.62\%) and unconditional EVT
+        (1.44\%) have the right tail shape but react to a crisis only after it enters the window. GARCH-t (1.49\%) uses
+        a symmetric distribution. A likely reason for its failure, not tested here, is a
+        longer loss tail in the
+        standardized returns.
+  \item \textbf{At 99.9\%, no method passes at 5\%.} GARCH-t and conditional EVT are closest, with 14 breaches against
+        7.5 expected ($p = 0.026$). A 1,000-day window holds about 1 day above the 99.9\% level, so every method must
+        extrapolate.
+  \item \textbf{Loss / ES} is 1.05 for conditional EVT and GARCH-t at 99\%, and 1.10 to 1.16 for the others. The market risk VaR project
+        tests ES formally.
+\end{itemize}
+
+\qmfigure{crisis_2008}{99\% VaR forecasts and daily losses, June 2008 to June 2009.}
+
+In the 273 days of Figure~\ref{fig:crisis_2008}, unconditional EVT had 23 breaches,
+GARCH-normal 11, and conditional
+EVT 4, against 2.7 expected. The unconditional VaR rose in steps, months after the
+losses started.
+
+\section{What the results mean}
+
+A market-risk team needs a tail estimate for losses that appear rarely in the historical
+sample. At 99.9\%, the normal model can produce a loss estimate that is too small by a
+large amount.
+
+The SPY loss tail has a positive shape parameter near 0.2 to 0.3. Normal 99.9\% VaR and
+expected shortfall are less than half of the empirical values. Conditional EVT is the
+only method with the correct 99\% breach rate over the sample because it combines a
+GARCH volatility forecast with a GPD tail model.
+
+No method passes the 99.9\% test at the 5\% level. The result reflects the small number
+of independent extreme observations and limits the evidence for precise daily 99.9\%
+validation.
+
+\paragraph{What I would check next} How sensitive is the 99.9\% estimate to the threshold and the number of crisis observations in the
+rolling window?
+
+\section{Conclusions}
+
+\begin{enumerate}
+  \item SPY daily losses have a power-law tail with $\xi \approx 0.2$ to 0.3. The normal understates the 99.9\% VaR by
+        half.
+  \item The mean excess and Hill plots support a threshold near the top 2\% to 3\% of days. The GPD risk measures
+        change little between 100 and 400 exceedances.
+  \item GEV and GPD agree that the tail is fat, but clustering makes block maxima smaller than the independent-day GPD
+        suggests.
+  \item Conditional EVT is the only method with the correct 99\% breach rate over 30 years. It needs both parts: the
+        GARCH volatility for timing and the GPD for the tail shape.
+\end{enumerate}
+
+\textbf{Limits.} One asset and 1-day horizons. The breach test here counts breaches only; the market risk VaR project adds the
+independence test and ES backtests.
+
+\end{document}

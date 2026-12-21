@@ -1,0 +1,250 @@
+\documentclass[11pt]{article}
+\usepackage{../../qmreport}
+
+\qmsubject{Numerical methods}
+\qmtitle{Lattice Methods for Option Pricing}
+\qmsubtitle{How do I use a pricing tree to value early exercise and infer volatility from SPY puts?}
+
+\begin{document}
+\qmmaketitle
+
+\begin{keyresult}[What I built]
+I built binomial and trinomial trees and priced options by working backward from their payoffs. At
+each American exercise date, I compared the immediate payoff with the value of holding the option.
+I checked the trees on European prices first. At about 200 steps, the Leisen-Reimer error was
+0.000011 and the Cox-Ross-Rubinstein error was 0.0076. I then used American put prices to recover
+implied volatility from SPY quotes.
+\end{keyresult}
+
+\section{The problem}
+
+An \textbf{option} gives the right to buy (a \textbf{call}) or sell (a \textbf{put}) a
+stock at a fixed price,
+the \textbf{strike}. A \textbf{European} option can be used only on the last day. An
+\textbf{American} option can be
+used on any day.
+
+The Black-Scholes formula gives the exact price of a European option. No such formula
+exists for an American option,
+because the holder must decide on each day whether to use the option now or wait. A
+\textbf{tree} (lattice) solves this:
+it lets the stock price move up or down in small steps, and it works backward from the
+last day, choosing the better of
+``use now'' and ``wait'' at every point.
+
+This report asks 3 questions:
+\begin{enumerate}
+  \item Different trees choose the up and down moves differently. How fast does each one reach the correct price?
+  \item Which method gives a given accuracy in the least time?
+  \item On real SPY options, how much is the right to use the option early worth, and what goes wrong if a model ignores it?
+\end{enumerate}
+
+\section{How a tree works}
+
+The test option is a 1-year call with a strike of 105. The stock price is 100, the
+interest rate 5\%, the dividend
+yield 2\%, and the volatility 20\%. At each step the stock goes up by a factor $u$ or
+down by a factor $d$.
+The probability $p$ of the up move makes the expected growth equal to the interest rate
+less the dividend yield.
+
+\qmfigure[0.9\linewidth]{tree_diagram}{A CRR tree with 4 steps. Each node shows the stock price.}
+
+\begin{table}[H]
+\caption{The 4 tree types differ only in how they choose the moves.}
+\centering\small
+\begin{tabular}{>{\raggedright}p{3cm}>{\raggedright\arraybackslash}p{12cm}}
+\toprule
+Tree & Choice of the moves \\
+\midrule
+CRR & $u = e^{\sigma\sqrt{\Delta t}}$, $d = 1/u$. The tree is centered on today's price
+(Cox, Ross, and Rubinstein, 1979). \\
+Jarrow-Rudd & Equal probabilities ($p = 0.5$). The drift goes into $u$ and $d$ (Jarrow
+and Rudd, 1983). \\
+Leisen-Reimer & The probabilities come from a normal approximation that puts the strike
+in the middle of the tree (1996). \\
+Trinomial & The stock can also stay at the same price. Each step has 3 branches (Kamrad
+and Ritchken, 1991). \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{How fast does each tree converge?}
+
+\qmfigure{european_convergence}{Left: the absolute error of each tree against the Black-Scholes price.
+Right: the signed error of the CRR tree for each step count from 10 to 120.}
+
+\qmtable{european_convergence}{The error of each tree for the European call. The fitted order $k$ means that the error
+falls like $1/n^k$.}
+
+\begin{itemize}
+  \item \textbf{CRR and Jarrow-Rudd} converge slowly, and the error jumps up and down. The error of CRR depends on where
+        the strike falls between two tree nodes, so even and odd step counts give
+        different errors.
+        This makes it hard to know how many steps are enough.
+  \item \textbf{Leisen-Reimer} puts the strike in the middle of the tree, so the error falls smoothly and fast
+        (about $1/n^2$ instead of $1/n$). With 200 steps it is more accurate than CRR with 2000 steps.
+  \item \textbf{Trinomial} is smoother than CRR and converges a little faster (a fitted order of about 1.4),
+        but much more slowly than Leisen-Reimer.
+\end{itemize}
+
+\section{American put: accuracy against time}
+
+For an American put no formula exists, so the reference is a Leisen-Reimer tree with
+20{,}001 steps.
+One more method takes part. \textbf{BBSR} is a CRR tree whose last step uses the
+Black-Scholes formula instead of the
+payoff (this removes the kink of the payoff), with \textbf{Richardson extrapolation}:
+the prices with $n$ and $2n$ steps
+are combined to cancel the leading error term (Broadie and Detemple, 1996).
+
+\qmfigure{american_speed}{The error of each method for the American put against the computing time.
+A method that is lower and further left is better.}
+
+\qmtable{american_speed}{The smallest number of steps, and the time, for an error below 0.001.}
+
+\begin{keyresult}
+BBSR needs only 100 steps for an error of 0.001. BBSR and the trinomial tree are the
+fastest, at about 5\,ms.
+CRR and Jarrow-Rudd need 1{,}600 steps and about 9 times more time.
+For the American put, the advantage of Leisen-Reimer is smaller than for the European
+call, because the exercise
+decision adds an error that the tree does not remove.
+\end{keyresult}
+
+\section{The exercise boundary}
+
+At each date there is a stock price below which it is better to use the put now. This
+price is the
+\textbf{exercise boundary}. The tree finds it as a by-product of the backward induction.
+
+\qmfigure{exercise_boundary}{The exercise boundary of the American put for 3 interest rates.}
+
+A higher interest rate raises the boundary: the holder exercises earlier, because the
+strike received early earns more
+interest. Near the last day the boundary approaches the strike.
+
+\section{Real SPY options}
+
+SPY options are American. The example uses the quotes at 15:45 on 2024-05-02 for the
+options that expire on 2024-05-31.
+No SPY dividend falls between these dates (the dividends were on 2024-03-15 and
+2024-06-21). So an American call is
+worth the same as a European call, and the call implied volatility is a clean benchmark.
+An American put is worth more
+than a European put, because the 1-month Treasury rate was 5.5\%. For each strike the
+example calculates the implied
+volatility of the mid price with the European formula and with a Leisen-Reimer American
+tree (201 steps).
+
+\qmfigure{spy_implied_vol}{Top: implied volatility by strike. The grey line is the stock price (504.12).
+Bottom: the early exercise premium of the put, in USD per share.}
+
+\qmtable{spy_implied_vol}{Selected strikes. Prices and the premium are in USD; implied volatilities (IV) are in percent.
+``n/a'' means that no volatility matches the quote.}
+
+\begin{keyresult}
+The American put volatility agrees with the call volatility at the same strike (11.9\%
+at 524), as it must when there
+is no dividend. The European put volatility rises to 14.6\% at 524 and to more than 20\%
+for deeper strikes.
+The European formula explains the early exercise value with a higher volatility. A
+trader who used these numbers would
+see a false ``volatility smile'' and would hedge with the wrong vega.
+\end{keyresult}
+
+The early exercise premium grows with the strike, to about USD 1.04 at 524 (5\% of the
+option price).
+For strikes of 530 and above, the mid price is a little below the exercise value. An
+American option can never be worth
+less than its exercise value, so no volatility matches these quotes. The cause is the
+quote data (the stock and option
+prices are not recorded at exactly the same moment), not the model.
+
+\section{What the results mean}
+
+A desk uses a tree when an American option has one underlying and direct early-exercise
+logic is more important than a high-dimensional model. The method must meet a price
+tolerance without creating unnecessary latency.
+
+Leisen--Reimer converges near $1/n^2$. BBSR reaches the American-option tolerance with
+about 100 steps, while the trinomial tree needs about 400 steps. At 5.5\% rates, a
+European model overstates deep in-the-money put volatility by several points because it
+ignores early exercise.
+
+\paragraph{What I would check next} How quickly does the estimated early-exercise boundary converge as I add steps to the American put
+tree?
+
+\section{Conclusions}
+
+\begin{table}[H]
+\caption{Answers to the questions of this project.}
+\centering\small
+\begin{tabular}{>{\raggedright}p{5.4cm}>{\raggedright\arraybackslash}p{9.8cm}}
+\toprule
+Question & Answer \\
+\midrule
+Which tree converges fastest for a European option? & Leisen-Reimer, at about $1/n^2$.
+CRR and Jarrow-Rudd converge at $1/n$ with jumps. \\
+Which method is fastest for an American option? & BBSR (100 steps) and the trinomial
+tree (400 steps), at about 5\,ms. CRR needs about 9 times more time. \\
+Where must a put be exercised early? & Below the exercise boundary, which rises with the
+interest rate. \\
+Does early exercise matter for real SPY options? & Yes. At 5.5\% rates a European model
+overstates the volatility of deep in-the-money puts by several points. \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{keyresult}[Recommendation]
+Use Leisen-Reimer for European options and BBSR or a trinomial tree for American
+options.
+Do not fit European volatilities to American put prices when rates are high: use an
+American model,
+or use calls and out-of-the-money puts only.
+\end{keyresult}
+
+\paragraph{Next steps} The extensions in PLAN.md: an implied tree (Derman-Kani) fitted to the SPY volatility surface,
+and a tree for a jump-diffusion process.
+
+\appendix
+\section{How the code works}
+
+The tree code is in \texttt{binomial\_trees.py}. The SPY example is in
+\texttt{spy\_early\_exercise.py}.
+The Black-Scholes formulas are in \texttt{utils/qmcore/black\_scholes.py}, which other
+projects also use.
+
+\paragraph{Backward induction}
+With $n$ steps, $\Delta t = T/n$, the node prices at step $i$ are $S_0 u^j d^{i-j}$ for
+$j = 0, \dots, i$.
+The value at maturity is the payoff. One step back,
+$V_{i,j} = e^{-r\Delta t}\,[p\,V_{i+1,j+1} + (1-p)\,V_{i+1,j}]$, and for an American option
+$V_{i,j} \leftarrow \max(V_{i,j}, \text{payoff}(S_{i,j}))$. Each step is one vector operation over the nodes.
+
+\paragraph{Leisen-Reimer}
+With $d_1, d_2$ from Black-Scholes and $n$ odd, $p = h(d_2)$ and $p^* = h(d_1)$, where
+$h$ is the Peizer-Pratt
+inversion $h(z) = \tfrac12 + \tfrac12\operatorname{sign}(z)\sqrt{1 - \exp(-(z/(n +
+\tfrac13 + \tfrac{0.1}{n+1}))^2 (n + \tfrac16))}$.
+Then $u = e^{(r-q)\Delta t}\,p^*/p$ and $d = (e^{(r-q)\Delta t} - p\,u)/(1-p)$.
+
+\paragraph{BBSR}
+The BBS price replaces the values at step $n-1$ with the Black-Scholes price for the
+remaining $\Delta t$ (and the
+exercise value, if larger). BBSR is $2\,\text{BBS}(2n) - \text{BBS}(n)$, which cancels
+an error of order $1/n$.
+
+\paragraph{American implied volatility}
+Brent's method finds the volatility in $[0.02, 3]$ at which the 201-step Leisen-Reimer
+American price equals the mid.
+
+\paragraph{Tests}
+The tests check textbook Black-Scholes values and put-call parity, the implied
+volatility round trip, that every tree
+converges to Black-Scholes, the even-odd jump of CRR, that an American call without
+dividends equals the European call,
+that BBSR and the trinomial tree agree with a fine Leisen-Reimer tree, and the shape of
+the exercise boundary.
+
+\end{document}

@@ -1,0 +1,240 @@
+\documentclass[11pt]{article}
+\usepackage{../../qmreport}
+
+\qmsubject{Term structure}
+\qmtitle{Yield Curve PCA and Hedging}
+\qmsubtitle{How do I turn the main movements of the Treasury curve into a two-bond hedge?}
+
+\begin{document}
+\qmmaketitle
+
+\begin{keyresult}[What I built]
+I applied principal component analysis to daily Treasury yield changes to estimate level, slope,
+and curvature. I used the first two components to size a hedge for a five-year position with two-
+and ten-year instruments. I compared that hedge with weights from regression and with fixed rules
+on subsequent data. Across the test period, the daily residual had a standard deviation of 1.44
+basis points for the component hedge and 1.40 for regression.
+\end{keyresult}
+
+\section{The problem}
+
+The yield curve has many points, but they do not move independently. When the 5Y yield
+goes up, the 2Y and 10Y yields
+usually go up too. \textbf{Principal component analysis (PCA)} finds the few typical
+patterns that explain most of the
+daily movement. For Treasury yields the first 3 patterns are usually level, slope, and
+curvature
+(Litterman and Scheinkman, 1991).
+
+A trader uses these patterns to \textbf{hedge}: to choose positions in other bonds that
+cancel most of the risk of a
+position. This report asks 2 questions:
+\begin{enumerate}
+  \item Are the patterns stable, or do they change when the interest rate regime changes?
+  \item Which hedge rule removes the most risk from a 5Y position that is hedged with 2Y and 10Y bonds?
+\end{enumerate}
+
+\section{The data}
+
+The input is the daily change, in bp, of the Treasury par yields at 8 tenors from 3
+months to 10 years,
+from 1990 to 2024. The 20Y and 30Y tenors have gaps in their history, so this project
+does not use them.
+The project compares 3 interest rate regimes.
+
+\begin{table}[H]
+\caption{The 3 regimes in this project.}
+\centering\small
+\begin{tabular}{>{\raggedright}p{2.6cm}>{\raggedright}p{2.2cm}>{\raggedright\arraybackslash}p{9.5cm}}
+\toprule
+Regime & Period & Description \\
+\midrule
+Normal & 1990--2007 & The Federal Reserve moves the short rate up and down. \\
+Zero rates & 2009--2015 & The short rate is at zero, so short yields almost do not move.
+\\
+Fast hikes & 2022--2023 & The Federal Reserve raises the short rate by 5.25 percentage
+points in 16 months. \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\qmfigure{volatility_by_regime}{The standard deviation of the daily change of each tenor, in each regime.}
+
+In the zero-rate regime the 3M yield moves about 1.2\,bp a day, against about 5.2\,bp in
+the other 2 regimes,
+because the Federal Reserve holds it at zero. In the hike regime the 2Y--5Y tenors move
+the most, about 9\,bp a day.
+So the shape of the risk changes with the regime.
+
+\section{The typical patterns}
+
+PCA calculates the covariance matrix of the daily changes and finds its eigenvectors.
+Each eigenvector is a pattern, with a loading for each tenor. Its eigenvalue gives the
+share of the total variance that
+the pattern explains.
+
+\qmfigure{loadings_full_sample}{The loadings of the first 3 patterns, 1990--2024.}
+
+The 3 patterns have the expected shapes. PC1 (level) moves all tenors in the same
+direction. PC2 (slope) moves the short
+end against the long end. PC3 (curvature) moves the 1Y--3Y range against the 2 ends.
+Together they explain about 96\% of the daily variance.
+
+\section{Do the patterns change with the regime?}
+
+The same PCA runs on each regime separately. The \textbf{subspace angle} compares the 3
+patterns of a regime with the
+3 patterns of the full sample. An angle of 0 degrees means that the 2 sets of patterns describe the same movements,
+and 90 degrees means that they have nothing in common.
+
+\qmfigure{loadings_by_regime}{The loadings of the first 3 patterns in each regime.}
+
+\qmtable{regime_pca}{The variance share of each pattern, and the angle to the full-sample patterns.}
+
+\begin{keyresult}
+In the normal and hike regimes the patterns are close to the full-sample patterns (about
+9 degrees).
+In the zero-rate regime they are different (about 38 degrees): the short end cannot
+move, so the ``level'' pattern
+loads almost only on 5Y--10Y. A hedge that uses patterns from one regime can fail in a
+different regime.
+\end{keyresult}
+
+A rolling PCA shows the same result over time. It uses only the last 252 trading days
+and is calculated again every month.
+
+\qmfigure{rolling_pca}{Top: the variance share of PC1 in a 1-year rolling window. Bottom: the angle between the rolling
+patterns and the full-sample patterns. The shaded band is the zero-rate regime.}
+
+The angle is largest in the zero-rate regime. The patterns are not a fixed property of
+the market:
+they depend on what the central bank does at the short end.
+
+\section{Hedging a 5Y position with 2Y and 10Y}
+
+The position is long USD 1 of 5Y DV01: it gains USD 1 when the 5Y yield falls by 1\,bp.
+The hedge sells some 2Y DV01 and some 10Y DV01. The test compares 6 rules for the hedge
+amounts.
+
+\begin{table}[H]
+\caption{The hedge rules. The amounts are in USD of DV01 for each USD 1 of 5Y DV01.}
+\centering\small
+\begin{tabular}{>{\raggedright}p{3.2cm}rr>{\raggedright\arraybackslash}p{7.6cm}}
+\toprule
+Rule & 2Y & 10Y & Idea \\
+\midrule
+Unhedged & 0 & 0 & No hedge, for comparison. \\
+DV01, 10Y only & 0 & 1 & Cancel a parallel move with one bond. \\
+DV01, 50/50 & 0.5 & 0.5 & The usual butterfly weights. \\
+Key rate (linear) & 0.625 & 0.375 & The 5Y yield is a straight-line mix of the 2Y and
+10Y yields. \\
+Regression & est. & est. & The amounts with the smallest variance in the past data. \\
+PCA & est. & est. & The amounts that cancel PC1 and PC2. Only curvature risk remains. \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Each estimated rule uses the last 2 years of data and is calculated again every month.
+It is then applied to the
+next month, so the test uses only past data, like a real trader. The score is the
+standard deviation of the daily residual.
+
+\qmfigure{hedge_residuals}{The daily residual of the hedged position in each period, out of sample.}
+
+\qmtable{hedge_residuals}{The standard deviation of the daily residual, in bp, for each USD 1 of 5Y DV01.}
+
+\begin{itemize}
+  \item Any hedge removes most of the risk: the residual falls from about 6.2\,bp a day to 2.1\,bp or less.
+  \item A hedge with only the 10Y leaves the slope risk. Its residual is about 40\% larger than the two-bond hedges.
+  \item The regression and PCA rules are the best in every period. The fixed 50/50 rule is close to them.
+  \item The linear key-rate rule has the largest residual of the two-bond rules in every period.
+        It sells only 0.375 of 10Y DV01, but the estimated rules sell about 0.6--0.7.
+        The 5Y yield moves more like the 10Y yield than a straight line between 2Y and
+        10Y suggests.
+\end{itemize}
+
+\qmfigure{hedge_weights}{The estimated hedge amounts over time. The grey line is the fixed 50/50 rule.
+The shaded band is the zero-rate regime.}
+
+The estimated amounts move with the regime. In the zero-rate years both rules sell more
+2Y: on average 0.60
+(regression) and 0.80 (PCA), against about 0.45 in the other years. The 2Y yield moved less in those years, so the hedge
+needs more 2Y DV01 to cancel the same part of the 5Y move.
+
+\section{What the results mean}
+
+A fixed-income portfolio can contain many cash flows, but daily yield changes often move
+in a low-dimensional space. A desk can use these factors to hedge a five-year position
+with liquid two-year and ten-year instruments.
+
+Level, slope, and curvature explain about 96\% of daily curve variance. The factors are
+not fully stable: the angle from the full-sample factors reaches about 38 degrees during
+the 2009--2015 low-rate period. Regression and PCA hedge ratios perform best. A
+ten-year-only hedge leaves about 40\% more residual risk.
+
+\paragraph{What I would check next} How quickly do the two hedge weights adapt when short rates leave the zero-rate regime?
+
+\section{Conclusions}
+
+\begin{table}[H]
+\caption{Answers to the questions of this project.}
+\centering\small
+\begin{tabular}{>{\raggedright}p{5.4cm}>{\raggedright\arraybackslash}p{9.8cm}}
+\toprule
+Question & Answer \\
+\midrule
+How many patterns explain the daily moves? & 3 patterns (level, slope, curvature)
+explain about 96\% of the variance. \\
+Are the patterns stable? & Mostly, but not at zero rates: the angle to the full-sample
+patterns was about 38 degrees in 2009--2015. \\
+Which hedge rule is best? & Regression and PCA, in every period. The fixed 50/50 rule is
+a close and simple alternative. \\
+Is one hedge bond enough? & No. A 10Y-only hedge leaves the slope risk, with about 40\%
+more residual. \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{keyresult}[Recommendation]
+Estimate the hedge amounts from recent data (regression or PCA) and update them often.
+A rule with fixed amounts, like the linear key-rate rule, can fail when the regime
+changes.
+\end{keyresult}
+
+\paragraph{Next steps} Try the extensions in PLAN.md: functional and sparse PCA, an autoencoder for nonlinear
+patterns, regime-switching PCA, and conformal intervals for the hedge residual.
+
+\appendix
+\section{How the code works}
+
+The code is in \texttt{yield\_pca.py} and \texttt{hedge\_ratios.py}.
+
+\paragraph{PCA}
+Let $\Delta y_t \in \mathbb{R}^8$ be the daily yield changes and $\Sigma$ their sample
+covariance.
+The eigen-decomposition $\Sigma = V \Lambda V^\top$ gives the loadings (the columns of
+$V$) and the variances
+(the diagonal of $\Lambda$). The sign of each column is fixed (PC1 positive on average, PC2 higher at the long end,
+PC3 higher in the middle), so that results from different windows can be compared.
+
+\paragraph{Subspace angle}
+For the loading matrices $V_1, V_2 \in \mathbb{R}^{8 \times 3}$ with orthonormal
+columns, the singular values of
+$V_1^\top V_2$ are the cosines of the principal angles. The report shows the largest angle.
+
+\paragraph{Hedges}
+The daily residual of the hedged position is $r_t = \Delta y^{5}_t - w_2\,\Delta y^{2}_t
+- w_{10}\,\Delta y^{10}_t$,
+to first order (no convexity). The regression rule minimizes $\sum_t r_t^2$ over the
+window.
+The PCA rule solves $V_{\{2,10\},\{1,2\}}^\top w = V_{5,\{1,2\}}$, so the hedged
+position has no PC1 or PC2 exposure.
+
+\paragraph{Tests}
+The tests check that PCA recovers known level, slope, and curvature directions from
+simulated data, that the PCA hedge
+has zero PC1 and PC2 exposure, that the regression recovers an exact linear relation,
+and that the hedge test uses only
+data from before each hedged day.
+
+\end{document}

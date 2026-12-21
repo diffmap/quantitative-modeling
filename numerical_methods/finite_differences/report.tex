@@ -1,0 +1,316 @@
+\documentclass[11pt]{article}
+\usepackage{../../qmreport}
+
+\qmsubject{Numerical methods}
+\qmtitle{Finite Difference Methods}
+\qmsubtitle{How do I build a pricing grid that handles option sensitivities and early exercise?}
+
+\begin{document}
+\qmmaketitle
+
+\begin{keyresult}[What I built]
+I solved the Black-Scholes equation on a grid with explicit, implicit, and Crank-Nicolson time
+steps. I checked gamma near the strike, where a coarse Crank-Nicolson time grid produced
+oscillations. Four implicit half steps at the start removed the negative gamma in this test. For
+American puts, I compared a penalty method with projected successive over-relaxation. I then used
+alternating-direction implicit schemes to price Heston options on a grid for spot and variance.
+\end{keyresult}
+
+\section{The problem}
+
+The price of an option satisfies a \textbf{partial differential equation} (PDE): an
+equation that links how the price
+changes with time to how it changes with the stock price. A \textbf{finite difference}
+method puts the stock price and
+time on a grid and replaces each derivative with a difference between neighbouring grid
+points. It then steps
+backward from the payoff at maturity to today.
+
+A tree (the lattice methods project) does something similar, but a PDE grid is more
+flexible. It gives the price for all stock prices at
+once, it gives the Greeks (delta and gamma) directly, and it extends to 2 risk factors.
+
+This report asks 4 questions:
+\begin{enumerate}
+  \item The 3 classic time-stepping schemes (explicit, implicit, Crank-Nicolson) differ in speed, accuracy, and
+        stability. When does each one fail?
+  \item Crank-Nicolson is the most accurate, but its gamma can oscillate. How do you fix that?
+  \item For American options, which solver handles the early exercise constraint faster: PSOR or the penalty method?
+  \item With 2 risk factors (the Heston model, where the volatility is also random), how do the ADI schemes compare?
+\end{enumerate}
+
+\section{Explicit, implicit, and Crank-Nicolson}
+
+The test option is the same as in the lattice methods project: a 1-year call with a
+strike of 105, stock price 100, interest rate 5\%,
+dividend yield 2\%, and volatility 20\%. The 3 schemes differ in one number $\theta$:
+how much of each step uses the new
+(unknown) prices.
+
+\begin{table}[H]
+\caption{The 3 classic schemes.}
+\centering\small
+\begin{tabular}{llll}
+\toprule
+Scheme & $\theta$ & Cost per step & Stability \\
+\midrule
+Explicit & 0 & Very low & Only if the time step is below $\Delta x^2/\sigma^2$ \\
+Implicit & 1 & One tridiagonal solve & Always \\
+Crank-Nicolson & 1/2 & One tridiagonal solve & Always, but it can oscillate \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Stability of the explicit scheme}
+The grid has 201 stock price points, so $\Delta x = 0.01$ and the limit is 400 time
+steps.
+
+\qmfigure{explicit_stability}{The error of the explicit and implicit schemes with 201 grid points and 300 to 600 time steps.}
+
+Below 400 steps the explicit scheme does not give a slightly wrong price: it gives
+nonsense (an error of about
+1.2 million with 390 steps), because each step multiplies the errors. With 410 steps its error is 0.0013, similar
+to the implicit scheme. The problem is the cost: the limit grows with the square of the
+number of grid points.
+With 2{,}001 points the explicit scheme needs 40{,}000 steps.
+
+\paragraph{Convergence}
+The next figure refines space and time together ($N$ grid points and $N$ time steps).
+``Rannacher'' is Crank-Nicolson
+with its first 2 steps replaced by 4 implicit half steps.
+
+\qmfigure{theta_convergence}{The error of the price and of gamma at the spot against the Black-Scholes values.}
+
+\qmtable{theta_convergence}{The errors and the fitted orders of convergence (from 201 to 1{,}601 points).}
+
+\begin{itemize}
+  \item The implicit scheme is first order: 8 times more points give an error about 10 times smaller.
+  \item Crank-Nicolson is second order. With 401 points (error $1.2\times10^{-4}$) it is already more accurate than
+        the implicit scheme with 1{,}601 points ($6.6\times10^{-4}$).
+  \item The Crank-Nicolson error does not fall smoothly: the error with 1{,}601 points is a little larger than with 801.
+        The strike (105) falls at a different place between 2 grid points for each grid,
+        as for the CRR tree in
+        the lattice methods project. A grid that puts a node on the strike removes this
+        effect.
+  \item With as many time steps as grid points, Crank-Nicolson and Rannacher are almost the same. The difference
+        appears when the time steps are large.
+\end{itemize}
+
+\section{The Crank-Nicolson gamma oscillation}
+
+The payoff has a kink at the strike. Crank-Nicolson does not damp the sharp, short-wave
+part of the error that the kink
+creates, so the error survives as a zigzag from one grid point to the next. The price
+looks fine, but gamma (the second
+derivative) shows the zigzag clearly. The test is a 3-month at-the-money call, 801 grid
+points and only 20 time steps,
+which is a typical setting when the price is needed fast.
+
+\qmfigure{gamma_oscillation}{Gamma of a 3-month call on a grid with 801 points and 20 time steps. The y axis is cut:
+the Crank-Nicolson gamma reaches $-1.55$, while the true gamma is never above 0.04.}
+
+\begin{keyresult}
+Plain Crank-Nicolson gives a gamma of $-1.55$ near the strike, which is impossible for a
+call (the true maximum is 0.039).
+A risk system that used it would give the trader hedges with the wrong sign. The
+Rannacher start removes the zigzag,
+costs almost nothing, and keeps second-order convergence.
+\end{keyresult}
+
+\section{American put: PSOR or penalty?}
+
+For an American option the price must never fall below the exercise value. Each time
+step then becomes a
+\textbf{linear complementarity problem}. There are 2 standard solvers:
+\begin{itemize}
+  \item \textbf{PSOR} (projected successive over-relaxation) updates the grid point by point and cuts each value at the
+        exercise value. It repeats this until the change is small.
+  \item \textbf{Penalty} (Forsyth and Vetzal, 2002) adds a very large term at the points where the price is below the
+        exercise value, then solves the tridiagonal system again. It repeats until the
+        set of these points stops changing.
+\end{itemize}
+The reference is the Leisen-Reimer tree with 20{,}001 steps from the lattice methods
+project. Both solvers use Rannacher time-stepping,
+with time steps equal to half the grid points.
+
+\qmfigure{american_solvers}{The error against the computing time. The points are 101, 201, 401, 801, and 1{,}601 grid
+points, from left to right.}
+
+\qmtable{american_solvers}{Iterations per time step and the time in ms for each solver. Both solvers give the same
+price, so the error column applies to both.}
+
+PSOR needs more sweeps per step as the grid gets finer (from about 12 with 101 points to
+about 93 with 1{,}601 points),
+because each sweep moves information only one grid point. The penalty method needs about
+2 tridiagonal solves per step
+for every grid size. On the coarsest grid PSOR is a little faster. From 401 points the
+penalty method is faster,
+and with 1{,}601 points it is more than 10 times faster.
+
+\section{Two risk factors: the Heston model with ADI}
+
+In the Heston model the variance $v$ is also random. It reverts to a long-run level
+$\theta$ at speed $\kappa$, it has
+its own volatility $\sigma$, and its shocks have correlation $\rho$ with the stock. The
+PDE then has 2 space directions
+and a \textbf{mixed derivative} term $\rho\sigma v\,u_{xv}$.
+
+A fully implicit scheme needs a large 2-D linear solve at each step. An \textbf{ADI}
+(alternating direction implicit)
+scheme instead solves one direction at a time with cheap tridiagonal systems, and treats
+the mixed term explicitly.
+The 4 schemes differ in how they correct the error that this splitting makes.
+
+\begin{table}[H]
+\caption{The 4 ADI schemes (in 't Hout and Foulon, 2010).}
+\centering\small
+\begin{tabular}{lll}
+\toprule
+Scheme & $\theta$ & Correction \\
+\midrule
+Douglas & 1/2 & None \\
+Craig-Sneyd & 1/2 & One correction for the mixed term \\
+Modified Craig-Sneyd & 1/3 & A correction for the mixed term and for all terms \\
+Hundsdorfer-Verwer & $1/2 + \sqrt3/6$ & A correction for all terms \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The test option is a 1-year at-the-money call with $v_0 = \theta = 0.04$ (20\%
+volatility), $\kappa = 1.5$,
+$\sigma = 0.3$, and a strong correlation $\rho = -0.9$, as is typical for equity indices. The exact price (8.894869)
+comes from the Fourier formula. All schemes start with 2 damping steps.
+
+\paragraph{Error from the time steps}
+To isolate the time error, the reference is the price on the same grid ($61 \times 31$
+points) with 4{,}000 time steps.
+
+\qmfigure{adi_time_convergence}{The error from the time steps for each ADI scheme.}
+
+\qmtable{adi_time_convergence}{The time error and the fitted order of convergence (from 40 to 320 steps).}
+
+\begin{keyresult}
+Douglas is first order (fitted order 0.93): the explicit mixed term breaks the
+second-order accuracy when
+$\rho \neq 0$. With 160 steps its error is about 50 times larger than the error of Hundsdorfer-Verwer.
+Craig-Sneyd, Modified Craig-Sneyd, and Hundsdorfer-Verwer are second order (fitted
+orders 2.0 to 2.2), and their errors
+are close to each other.
+\end{keyresult}
+
+\paragraph{Error from the grid}
+The next table fixes the scheme (Hundsdorfer-Verwer, 100 time steps) and refines the
+grid. The error is now against the
+exact Fourier price.
+
+\qmtable{adi_space_convergence}{The error against the Fourier price for 4 grid sizes.}
+
+Each doubling of the grid in both directions cuts the error by about 4 (second order in
+space), from 0.049 to 0.0008.
+The finest grid has about 52{,}000 nodes and takes less than 1 second, because each step
+solves only tridiagonal
+systems. With 100 time steps the grid error is much larger than the time error, so a
+finer grid is the better use of
+extra computing time.
+
+\section{What the results mean}
+
+A pricing desk uses low-dimensional PDE solvers for American options, barriers, and
+products that need stable Greeks. A numerical instability can appear as an incorrect
+hedge or a false risk signal.
+
+The explicit scheme fails below a grid-dependent stability limit. Crank--Nicolson gives
+second-order accuracy, but its gamma oscillates near a payoff kink when the time steps
+are large. Rannacher startup steps remove the oscillation at little cost. The penalty
+method scales better than PSOR on large American grids. Hundsdorfer--Verwer and Modified
+Craig--Sneyd are preferred for the Heston ADI problem.
+
+\paragraph{What I would check next} Does gamma still converge when I move the grid boundaries farther away and halve the time step?
+
+\section{Conclusions}
+
+\begin{table}[H]
+\caption{Answers to the questions of this project.}
+\centering\small
+\begin{tabular}{>{\raggedright}p{4.6cm}>{\raggedright\arraybackslash}p{10.6cm}}
+\toprule
+Question & Answer \\
+\midrule
+When does each 1-factor scheme fail? & Explicit: below the stability limit on the number
+of time steps, which grows with the
+square of the grid size. Implicit: never, but it is only first order. Crank-Nicolson:
+second order, but its gamma
+oscillates near the strike when the time steps are large. \\
+How do you fix the Crank-Nicolson gamma? & Start with a few implicit half steps
+(Rannacher). It costs almost nothing. \\
+PSOR or penalty for American options? & Penalty. Same price, and its work per step does
+not grow with the grid.
+PSOR is only competitive on coarse grids. \\
+Which ADI scheme for 2 factors? & Hundsdorfer-Verwer or Modified Craig-Sneyd. Douglas is
+only first order when the
+correlation is not zero. \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{keyresult}[Recommendation]
+Use Crank-Nicolson with a Rannacher start for 1-factor problems, the penalty method for
+early exercise, and
+Hundsdorfer-Verwer for the Heston model.
+\end{keyresult}
+
+\paragraph{Next steps} The extensions in PLAN.md: American options under Heston (penalty with ADI), and barrier
+options, where the grid must put a node on the barrier.
+
+\appendix
+\section{How the code works}
+
+The 1-factor solver is in \texttt{black\_scholes\_pde.py}. The Heston ADI solver is in
+\texttt{heston\_adi.py}.
+The Heston Fourier price is in \texttt{utils/qmcore/heston.py}.
+
+\paragraph{1-factor grid}
+With $x = \ln S$ and $\tau$ the time to maturity, the value solves
+$u_\tau = \tfrac12\sigma^2 u_{xx} + (r - q - \tfrac12\sigma^2) u_x - r u$. The grid is uniform in $x$, centered on
+the spot, over $\pm 5\sigma\sqrt{T}$, with central differences. The $\theta$ scheme
+solves
+$(I - \theta\Delta\tau L)\,u^{n+1} = (I + (1-\theta)\Delta\tau L)\,u^n$ plus the boundary terms. The boundaries are
+Dirichlet: the discounted forward value of the payoff. Delta and gamma come from central
+differences at the spot.
+
+\paragraph{American constraint}
+PSOR (relaxation factor 1.2, tolerance $10^{-10}$) is compiled with numba. The penalty
+method solves
+$(M + P\,\mathrm{diag}(a))\,u = b + P\,a \circ g$, with $P = 10^8$, $g$ the exercise value, and $a$ the indicator of
+$u < g$. It repeats until $a$ does not change.
+
+\paragraph{Heston ADI}
+The operator splits into $A_0$ (mixed term), $A_1$ (the $x$ terms) and $A_2$ (the $v$
+terms), with half of $-ru$ in
+each of $A_1$ and $A_2$. Both grids are non-uniform (a sinh map), dense near the strike
+in $x$ and near 0 in $v$,
+with $v \le 1$. The $v = 0$ boundary uses the PDE with a one-sided $u_v$; the $v = 1$
+boundary uses $u_v = 0$. The
+implicit stages factor $I - \theta\Delta\tau A_j$ once with a sparse LU decomposition.
+The price at
+$(\ln S_0, v_0)$ comes from a bicubic spline.
+
+\paragraph{Heston Fourier price}
+The Lewis formula
+$C = S e^{-qT} - \frac{\sqrt{SK}}{\pi} e^{-(r+q)T/2} \int_0^\infty \mathrm{Re}\big[e^{iuk}\varphi(u - i/2)\big]
+\frac{du}{u^2 + 1/4}$, with $k = \ln(S/K) + (r-q)T$, uses 512 Gauss-Legendre nodes on $[0, 400]$. The
+characteristic function $\varphi$ uses the form of Albrecher et al.\ (2007), which
+avoids branch jumps of the complex
+logarithm. It agrees with QuantLib's \texttt{AnalyticHestonEngine} to $10^{-6}$.
+
+\paragraph{Tests}
+The tests check the Lewis formula against Black-Scholes, the Heston price against
+QuantLib and put-call parity,
+the convergence of the implicit and Crank-Nicolson schemes (price, delta, and gamma),
+the explicit stability limit,
+the Rannacher fix of the gamma, that PSOR and penalty agree with each other and with the
+tree, that every ADI scheme
+converges to the Fourier price, and the time orders of Douglas (1) and
+Hundsdorfer-Verwer (2).
+
+\end{document}

@@ -1,0 +1,287 @@
+\documentclass[11pt]{article}
+\usepackage{../../qmreport}
+
+\qmsubject{Numerical methods}
+\qmtitle{Fourier Methods}
+\qmsubtitle{How do I go from a model's characteristic function to prices across an option smile?}
+
+\begin{document}
+\qmmaketitle
+
+\begin{keyresult}[What I built]
+I implemented Carr-Madan, COS, and Lewis pricing from characteristic functions and checked how
+each price converged as I increased numerical resolution. For COS, the one-year tests needed 64 to
+256 terms for errors below $10^{-6}$. The one-week Variance Gamma test needed about 8,192 terms
+even at a tolerance of $10^{-5}$. I then calibrated Black-Scholes, Heston, Bates, Variance Gamma,
+and CGMY to the same five SPY expiries.
+\end{keyresult}
+
+\section{The problem}
+
+To calibrate a model, an optimizer must price hundreds of options thousands of times.
+Monte Carlo and grids (the Monte Carlo and finite differences projects)
+are much too slow for this. Many models have no simple density for the stock price, but
+they do have a simple
+\textbf{characteristic function}: the Fourier transform of that density. A \textbf{Fourier method} turns the
+characteristic function into option prices in milliseconds.
+
+This report asks 3 questions:
+\begin{enumerate}
+  \item 3 methods (Carr-Madan FFT, COS, Lewis) do this differently. How many terms does each one need for a given
+        accuracy, for 5 different models?
+  \item Where do they fail?
+  \item On real SPY options, which model fits the smile across 5 expiries, from 1 week to 2 months?
+\end{enumerate}
+
+\begin{table}[H]
+\caption{The 5 models.}
+\centering\small
+\begin{tabular}{llr}
+\toprule
+Model & What drives the price & Parameters \\
+\midrule
+Black-Scholes & Constant volatility & 1 \\
+Heston & Random volatility, correlated with the stock & 5 \\
+Bates & Heston plus rare random jumps & 8 \\
+Variance Gamma & Only jumps: a Brownian motion on a random clock & 3 \\
+CGMY & Only jumps, with separate sizes for up and down jumps & 4 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Accuracy against the number of terms}
+
+Each method has one size parameter $N$: the number of FFT points (Carr-Madan), cosine
+terms (COS), or quadrature nodes
+(Lewis). The test prices 9 calls with strikes from 80 to 120 and 1 year to expiry (stock 100, rate 3\%, dividend yield
+1\%), with standard test parameters from the literature. The reference is COS with 16{,}384 terms. It agrees with Lewis
+(512 nodes) to $10^{-10}$, and with QuantLib for Heston, Bates, and Variance Gamma to about $10^{-8}$.
+
+\qmfigure{accuracy}{The largest price error over the 9 strikes against $N$. The grey line is $10^{-6}$.}
+
+\qmtable{accuracy}{The smallest $N$ (a power of 2) for an error below $10^{-6}$, and in brackets the time to price
+200 strikes with that $N$.}
+
+\begin{itemize}
+  \item \textbf{COS} needs the fewest terms: the error falls exponentially with $N$, and 64 to 256 terms are enough for
+        every model. It evaluates the characteristic function once for all strikes, so
+        200 strikes take at most about 2\,ms.
+  \item \textbf{Lewis} with Gauss-Legendre nodes also converges fast (256 nodes for every model), but it evaluates a
+        complex exponential for every strike and node, so it is the slowest here (about
+        5 to 8\,ms).
+  \item \textbf{Carr-Madan} needs about 10 times more points (1{,}024 to 2{,}048), but the FFT makes each point cheap,
+        so it is as fast as COS for 200 strikes. Its weakness is flexibility: the FFT
+        produces prices on its own grid of
+        log strikes, and the grid spacing $2\pi/(N\eta)$ and the integration range
+        $N\eta$ are tied together. With the
+        integration step fixed at $\eta = 0.25$, more points only extend the range, so
+        the error stops falling at about
+        $2 \times 10^{-7}$ for every model.
+\end{itemize}
+
+\section{Where Fourier methods struggle: short maturities with pure jumps}
+
+For the Heston model the characteristic function decays like $e^{-cu}$ for large $u$.
+For Variance Gamma it decays
+only like $|u|^{-2T/\nu}$. With 1 week to expiry and $\nu = 0.2$, that is $|u|^{-0.1}$:
+almost no decay. The density of
+the log return then has a sharp peak at zero, which a cosine series or a truncated
+integral cannot resolve with few terms.
+
+The reference is COS with 16{,}384 terms. It is checked against a direct simulation of
+Variance Gamma with 4 million
+paths, which needs no characteristic function, and against QuantLib's
+\texttt{VarianceGammaEngine}.
+
+\qmtable{vg_one_week_check}{1-week Variance Gamma calls. The lower bound is $\max(S e^{-qT} - K e^{-rT}, 0)$.}
+
+\begin{keyresult}
+COS agrees with the simulation to within about 1 standard error. \textbf{QuantLib's
+Variance Gamma engine fails here}:
+for the in-the-money strikes 97 to 99 its prices are below the arbitrage lower bound
+(2.12 against 3.04 at strike 97),
+which no correct price can be. Out of the money it agrees. A trusted library must still
+be checked at the edges.
+\end{keyresult}
+
+\qmfigure{short_maturity}{The largest price error for 7 strikes from 97 to 103 with 1 week to expiry. Solid lines:
+Heston. Dashed lines: Variance Gamma.}
+
+\begin{itemize}
+  \item For \textbf{Heston}, 1 week is easy: COS is below $10^{-11}$ with 64 terms, and Lewis reaches about
+        $4 \times 10^{-8}$ with 256 nodes.
+  \item For \textbf{Variance Gamma}, COS needs about 8{,}192 terms for $10^{-5}$, more than 100 times the Heston count.
+        Carr-Madan reaches only about $4 \times 10^{-4}$ with 16{,}384 points. Lewis,
+        cut at $u = 200$, stops at an
+        error of about 0.03\,USD, because the part of the integral beyond 200 is not
+        small.
+\end{itemize}
+
+In a calibration that includes weekly options, a pure-jump model priced with a few
+hundred terms has a pricing error
+that the optimizer treats as part of the model error. The fix is to check the
+convergence on the shortest expiry, and to
+raise $N$ (COS) or $u_{\max}$ (Lewis) when $T/\nu$ is small.
+
+\section{Calibration to the SPY smile}
+
+The data are the SPY option quotes at 15:45 on 2024-05-02 for 5 expiries: 2024-05-10,
+05-17, 05-31, 06-21, and 06-28
+(8 to 57 days), 454 quotes in total. For each expiry the \textbf{implied forward} comes from put-call parity near the
+money, so the dividend (SPY paid one on 2024-06-21) is part of the forward. The fit
+keeps \textbf{out-of-the-money}
+quotes with $0.85 \le K/F \le 1.06$, a mid of at least USD 0.10, and a spread of at most
+25\% of the mid.
+Out-of-the-money SPY options have little early exercise value (the lattice methods
+project), so a European model is a fair fit.
+
+Each model uses \textbf{one parameter set for all 5 expiries}. The calibration minimizes
+the price errors divided by
+vega, which is approximately the implied volatility error. Each price uses COS with 256
+terms.
+
+\qmtable{calibration_rmse}{The RMSE of the implied volatility, in volatility points, by expiry.}
+
+\qmfigure{spy_smiles}{Market implied volatilities (dots) and 3 calibrated models.}
+
+\qmtable{calibrated_parameters}{Calibrated Heston and Bates parameters. The last column is a second Bates fit from a
+different start.}
+
+\begin{itemize}
+  \item \textbf{Black-Scholes} cannot produce a smile, so its error is several volatility points.
+  \item \textbf{Heston} fits the longer expiries well but misses the steep skew of the 8-day and 15-day options.
+        A diffusion moves the price only a little in a short time, so it cannot explain
+        why short-dated, far
+        out-of-the-money puts are expensive. The fit pushes the mean reversion speed
+        $\kappa$ to about 12 and gives up
+        the Feller condition (ratio 0.40) to compensate.
+  \item \textbf{Bates} has the lowest error at every expiry (0.27 points overall). Its jumps are rare (about 0.025 per
+        year, one in 40 years), large, and point down (a mean log jump of $-0.42$, a
+        fall of about 34\%): a crash
+        component, which is exactly what the short-dated skew needs, while the Heston
+        part handles the longer expiries.
+  \item \textbf{Identification.} A second Bates fit from a different start finds the same jump parameters and almost
+        the same error, but a different mean reversion speed (2.9 against 4.1) and
+        long-run variance. 2 months of
+        options cannot fix the long-run behaviour of the variance; options with longer
+        expiries would be needed.
+  \item \textbf{Variance Gamma and CGMY} do worse than Heston overall (1.54 and 1.19 points against 0.80). Their returns
+        are independent from one period to the next, which fixes how the smile changes
+        with the expiry. With one
+        parameter set they cannot match the 8-day and the 57-day smiles together: CGMY
+        has errors of 2.0 points at
+        8 days and 1.2 points at 57 days, while it fits 29 days better than Heston (0.63 against 0.85).
+\end{itemize}
+
+\paragraph{Is the pricing accurate enough inside the fit?}
+Section 3 showed that pure-jump models at short expiries need many COS terms. The next
+table reprices every fitted model
+with 4{,}096 terms.
+
+\qmtable{cos_check}{The largest change in implied volatility between 256 and 4{,}096 COS terms, against the fit error.}
+
+The largest change is 0.03 volatility points, for Variance Gamma at the 8-day expiry,
+against a fit error of 1.5 points.
+For the other models it is below $10^{-5}$ points. The fitted Variance Gamma has $\nu =
+0.05$, so $T/\nu$ is larger than
+in section 3 and the series converges faster. The fit results are therefore model
+errors, not pricing errors.
+
+\section{What the results mean}
+
+An index-options desk may need thousands of prices during calibration. The method must
+provide a known accuracy at a known runtime for every maturity in the calibration set.
+
+COS reaches errors below $10^{-6}$ with 64 to 256 terms in the one-year tests and prices
+200 strikes in about 2 milliseconds. One-week Variance Gamma options need about 8,192
+terms for $10^{-5}$ accuracy, and a fixed Lewis range does not converge. Bates gives the
+best SPY smile fit at about 0.27 volatility points.
+
+\paragraph{What I would check next} At the shortest expiry, how much does the price change when I double the number of COS terms or
+extend the Lewis integration range?
+
+\section{Conclusions}
+
+\begin{table}[H]
+\caption{Answers to the questions of this project.}
+\centering\small
+\begin{tabular}{>{\raggedright}p{4.6cm}>{\raggedright\arraybackslash}p{10.6cm}}
+\toprule
+Question & Answer \\
+\midrule
+Which method needs the fewest terms? & COS: 64 to 256 terms for $10^{-6}$ in every model
+at 1 year, at most about 2\,ms for
+200 strikes. Carr-Madan needs 1{,}024 to 2{,}048 points but is as fast; Lewis is the slowest. \\
+Where do Fourier methods fail? & Pure-jump models (Variance Gamma) at short expiries,
+where the characteristic function
+barely decays: COS needs about 8{,}192 terms at 1 week, and a fixed Lewis range never
+converges. QuantLib's Variance
+Gamma engine also fails there. \\
+Which model fits the SPY smile across expiries? & Bates. Heston misses the short-dated
+skew. Variance Gamma and CGMY
+miss the term structure. \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{keyresult}[Recommendation]
+Use COS for calibration, with a convergence check on the shortest expiry. For index
+options, use a model with both
+stochastic volatility and jumps (Bates). Do not read the Bates mean reversion parameters
+from short-dated options alone.
+\end{keyresult}
+
+\paragraph{Next steps} The extensions in PLAN.md: a fit of each expiry on its own, to separate the smile shape from the
+term structure, and the rough Bergomi model.
+
+\appendix
+\section{How the code works}
+
+The models are in \texttt{characteristic\_functions.py}, the 3 methods in
+\texttt{fourier\_pricers.py}, the SPY data and
+fit in \texttt{spy\_smile\_calibration.py}, and the generic least-squares calibrator in
+\texttt{utils/qmcore/calibrate.py}.
+
+\paragraph{Characteristic functions}
+All models give $\varphi(u) = E[e^{iuX}]$ with $X = \ln(S_T/S_0) - (r-q)T$ and $E[e^X] =
+1$.
+Bates adds $\lambda T\big(e^{iu\mu_J - \sigma_J^2u^2/2} - 1 - iu(e^{\mu_J +
+\sigma_J^2/2} - 1)\big)$ to the Heston
+exponent. Variance Gamma is $e^{iu\omega T}(1 - iu\theta\nu + \sigma^2\nu
+u^2/2)^{-T/\nu}$ with
+$\omega = \nu^{-1}\ln(1 - \theta\nu - \sigma^2\nu/2)$. CGMY has exponent
+$T\,C\,\Gamma(-Y)\big[(M - iu)^Y - M^Y + (G + iu)^Y - G^Y\big] + iu\omega T$, with $\omega$ chosen so that
+$\varphi(-i) = 1$.
+
+\paragraph{Carr-Madan}
+The damped call $e^{\alpha k}C(k)$ with $\alpha = 1.5$ has the transform
+$\psi(v) = e^{-rT}\varphi_{\ln S_T}(v - (\alpha + 1)i) / (\alpha^2 + \alpha - v^2 + i(2\alpha + 1)v)$. One FFT of
+$\psi$ with Simpson weights and step $\eta = 0.25$ gives the prices on a log-strike grid with spacing $2\pi/(N\eta)$.
+A cubic spline moves them to the requested strikes.
+
+\paragraph{COS}
+With $y = \ln(S_T/K)$ on $[a, b] = [\min x + c_1 - h, \max x + c_1 + h]$, $h =
+10\sqrt{c_2 + \sqrt{c_4}}$, and $x$ the
+forward log-moneyness, the put is
+$e^{-rT}K\sum_k' \mathrm{Re}\big[\varphi(u_k)e^{iu_k(x - a)}\big]\,\tfrac{2}{b-a}(\psi_k - \chi_k)$, with
+$u_k = k\pi/(b-a)$ and closed-form $\chi_k$, $\psi_k$ on $[a, \min(b, 0)]$ (Fang and Oosterlee, 2008). The cumulants
+$c_1, c_2, c_4$ come from finite differences of $\ln\varphi(-is)$ at $s = 0$. Calls follow from put-call parity.
+
+\paragraph{Lewis}
+$C = Se^{-qT} - \frac{\sqrt{SK}}{\pi}e^{-(r+q)T/2}\int_0^{u_{\max}} \mathrm{Re}\big[e^{iuk}\varphi(u - i/2)\big]
+\frac{du}{u^2 + 1/4}$ with Gauss-Legendre nodes. numpy's Gauss-Legendre weights lose accuracy above about 1{,}000 nodes.
+
+\paragraph{Calibration}
+\texttt{scipy.optimize.least\_squares} (trust region reflective, with bounds) minimizes the residuals
+$(P_{\text{model}} - P_{\text{market}})/\text{vega}$. Parameters that a model does not allow (for example
+$1 - \theta\nu - \sigma^2\nu/2 \le 0$ for Variance Gamma) return a residual of 1 for every quote.
+
+\paragraph{Tests}
+The tests check $\varphi(0) = \varphi(-i) = 1$ for every model, the Black-Scholes
+cumulants, every method against
+Black-Scholes and against QuantLib (Bates and Variance Gamma at 1 year), COS convergence
+for CGMY, the put and call
+assignment of the SPY pricer, and that the calibrator recovers a known volatility and
+avoids invalid parameters.
+
+\end{document}

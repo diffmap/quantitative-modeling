@@ -1,0 +1,161 @@
+\documentclass[11pt]{article}
+\usepackage{../../qmreport}
+
+\qmsubject{Optimization}
+\qmtitle{Portfolio Construction}
+\qmsubtitle{How do I turn estimates of risk and return into portfolio weights I can backtest?}
+
+\begin{document}
+\qmmaketitle
+
+\begin{keyresult}[What I built]
+I compared covariance estimates by using each one to build a minimum-variance portfolio. I then
+backtested nine allocation rules across 20 ETFs, including equal weighting, mean-variance
+optimization, Black-Litterman, and risk parity. To see what trading added, I ran mean-variance
+optimization with and without a turnover cap. The cap cut monthly turnover from 21.36\% to
+15.26\%. The corresponding out-of-sample Sharpe ratios were 0.89 and 0.90.
+\end{keyresult}
+
+\section{The problem}
+
+Markowitz showed how to choose portfolio weights from the mean and the covariance of
+returns. In practice both are
+estimated with error, and the optimizer puts the most weight where the errors are most
+favourable. DeMiguel, Garlappi,
+and Uppal (2009) found that many optimized portfolios do not beat the 1/N portfolio out
+of sample. This report tests
+the common fixes: better covariance estimates, constraints, better or more cautious mean
+estimates, and rules that use
+no mean at all.
+
+\section{Data and set-up}
+
+\qmtable{universe}{The 20 ETFs, by group. Return and volatility (Vol.): means over the ETFs of each group, 2007-05 to
+2026-10.}
+
+Monthly returns run from 2007-05 to 2026-10 (234 months). Short Treasuries (SHY) are
+left out: they are close to cash,
+and the T-bill rate is already the risk-free asset. With SHY in the universe, every
+risk-based rule put most of its
+weight in it. Every strategy is rebalanced at each month end with the last 60 months of
+data and holds the weights for
+the next month. A cost of 10 basis points per unit of turnover is subtracted.
+
+\section{Covariance estimators}
+
+With 20 assets and 60 months, the sample covariance has 210 free parameters from 1,200
+numbers, so its small
+eigenvalues are too small. Four estimators are compared:
+\begin{itemize}
+  \item the \textbf{sample} covariance;
+  \item \textbf{Ledoit-Wolf} (2004) linear shrinkage toward a multiple of the identity;
+  \item \textbf{OAS} (Chen et al., 2010), with the same target and a different weight;
+  \item \textbf{analytical nonlinear shrinkage} (Ledoit and Wolf, 2020), which moves each eigenvalue by its own amount.
+\end{itemize}
+The identity target assumes similar variances, which is false for bonds and equities. So
+each estimator is also
+applied to the correlation matrix, with the sample variances kept. The test is the
+realized volatility of the
+minimum-variance portfolio, which uses no mean estimate. The tests check Ledoit-Wolf and
+OAS against
+\texttt{scikit-learn}.
+
+\qmtable{covariance_study}{Realized volatility (\% per year) of the minimum-variance portfolio over 174 months.}
+
+\begin{itemize}
+  \item \textbf{The target matters.} On the covariance matrix, Ledoit-Wolf (4.97\%) and OAS (4.72\%) are worse than the
+        sample (4.28\%): the identity target pulls the bond variances up and the equity
+        variances down.
+  \item \textbf{On the correlation matrix, shrinkage helps}: 4.07\% (Ledoit-Wolf), 4.03\% (OAS), and 4.09\%
+        (nonlinear), about 5\% below the sample. The Ledoit-Wolf weight is small: 0.095 on average.
+  \item \textbf{With long-only weights, the estimator hardly matters} (5.01\% to 5.03\%). The constraint already acts
+        as a kind of shrinkage (Jagannathan and Ma, 2003).
+\end{itemize}
+
+\qmfigure{eigenvalues}{Eigenvalues of each estimate (on the correlation matrix) for the last 60 months.}
+
+\section{Strategies out of sample}
+
+All optimized strategies use Ledoit-Wolf on the correlation matrix, except HRP (sample
+covariance) and minimum CVaR
+(daily scenarios of the last 3 years).
+\begin{itemize}
+  \item \textbf{Minimum variance} and \textbf{mean-variance} $\max \mu^\top w - \tfrac{\gamma}{2}w^\top\Sigma w$
+        ($\gamma = 5$, monthly units), long only, with caps of 25\% per ETF, 60\% for US equity, 30\% for international
+        equity, and 80\% for bonds. One variant also limits the turnover to 20\% per
+        month.
+  \item \textbf{Robust mean-variance}: the worst case over the ellipsoid $(\mu - m)^\top(\Sigma/T)^{-1}(\mu - m) \le
+        \kappa^2$, with $\kappa = 2$, which adds the penalty $-\kappa\|(\Sigma/T)^{1/2}w\|$.
+  \item \textbf{Black-Litterman}: the prior is the equilibrium return $\pi = \delta\Sigma w_b$ of a 60/40-type benchmark
+        ($\delta = 5$, $\tau = 1/60$). Each ETF has one view, its mean return of the last 12 months, with
+        $\Omega = \mathrm{diag}(P\tau\Sigma P^\top)$.
+  \item \textbf{Risk parity (ERC)}, \textbf{HRP} (López de Prado, 2016), and \textbf{minimum CVaR} at 95\%
+        (Rockafellar and Uryasev, 2000), a linear program.
+\end{itemize}
+The Sharpe ratio of each strategy is compared with that of 1/N by the Jobson-Korkie test
+with the Memmel correction.
+
+\qmtable{performance}{Out-of-sample performance, 2012-05 to 2026-10, net of costs. Return: mean return per year; Vol.: volatility per year; Max DD: maximum drawdown. p vs 1/N: two-sided p-value for
+equal Sharpe ratios.}
+
+\qmtable{mean_weights}{Mean weight of each group, and the ETF with the largest mean weight.}
+
+\begin{itemize}
+  \item \textbf{No strategy beats 1/N with significance.} The best Sharpe ratio is mean-variance with a turnover cap
+        (0.90 against 0.77), with $p = 0.38$. 14 years of monthly data are too few to separate the strategies.
+  \item \textbf{Mean-variance} earns the most (11.0\% per year) but has the largest drawdown (25.5\%) and trades 21\%
+        of the portfolio each month. The \textbf{turnover cap} cuts the trading to 15\%
+        with the same Sharpe ratio.
+  \item \textbf{Robust mean-variance} holds more bonds (37\% against 24\%), with a volatility of 9.3\% and a Sharpe ratio
+        of 0.81.
+  \item \textbf{Black-Litterman} has the smallest drawdown of the equity-heavy strategies (13.4\%), but its momentum
+        views change every month, so it trades 50\% of the portfolio each month.
+  \item \textbf{The risk-based rules} hold 51\% to 79\% in bonds. They have a lower volatility (5.8\% to 7.8\%) and a
+        lower Sharpe ratio (0.46 to 0.70), because bonds earned little in this period
+        and fell in 2022. HRP and minimum
+        CVaR are close to significantly worse than 1/N ($p = 0.07$). HRP trades 12\% per
+        month against 3\% for risk
+        parity; a likely reason, not tested here, is that its single-linkage cluster
+        tree changes from month to month.
+\end{itemize}
+
+\qmfigure{wealth}{Growth of 1 USD, net of costs, for 6 of the 9 strategies.}
+\qmfigure{weights}{Group weights over time for 3 strategies.}
+
+\section{What the results mean}
+
+An investment team must allocate capital using estimates of expected return, volatility,
+and correlation. The optimizer can amplify small estimation errors by assigning large
+weights to assets that appear attractive only because of noise.
+
+Correlation-matrix shrinkage performs better than covariance-matrix shrinkage when the
+universe contains both bonds and equities. It reduces realized minimum-variance
+volatility to about 4.03--4.09\%. With long-only constraints, the estimator changes
+realized volatility only from 5.01\% to 5.03\%.
+
+No optimized strategy significantly beats equal weighting. Mean--variance optimization
+earns 11.0\% per year but has a 25.5\% maximum drawdown and 21\% monthly turnover. A
+turnover cap reduces trading to 15\% without reducing the observed Sharpe ratio.
+Black--Litterman has a 13.4\% drawdown but trades about 50\% monthly.
+
+\paragraph{What I would check next} Does the turnover-capped portfolio still beat equal weights after costs in a fresh sample if I keep
+the cap fixed?
+
+\section{Conclusions}
+
+\begin{enumerate}
+  \item Shrink the correlation, not the covariance, when the assets have very different variances.
+  \item Long-only constraints act as shrinkage: with them, the covariance estimator hardly matters.
+  \item Over 14 years, no optimized portfolio beats 1/N with significance. The mean estimate drives the result, and it
+        is the least reliable input.
+  \item Turnover is the hidden cost. A turnover cap cuts the trading of mean-variance by about 30\% at no loss, while
+        Black-Litterman with momentum views trades half the portfolio each month.
+  \item Risk-based portfolios lower the volatility but depend on the return of the low-risk assets. They need leverage
+        to reach the risk of 1/N.
+\end{enumerate}
+
+\textbf{Limits.} One sample period, in which US equity did very well. One set of parameters ($\gamma$, $\kappa$, $\tau$,
+caps) with no tuning. The weights drift within each month, but no other trading costs
+(spreads, taxes) are included.
+
+\end{document}

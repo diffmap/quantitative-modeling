@@ -1,0 +1,177 @@
+\documentclass[11pt]{article}
+\usepackage{../../qmreport}
+
+\qmsubject{Derivatives pricing}
+\qmtitle{Exotic Options}
+\qmsubtitle{How do I price an option when its payoff depends on the path SPY takes?}
+
+\begin{document}
+\qmmaketitle
+
+\begin{keyresult}[What I built]
+I simulated barrier, Asian, and lookback calls using each contract's monitoring dates. For the
+barrier call, I checked Monte Carlo against a continuous-monitoring formula with the
+Broadie-Glasserman-Kou correction. For the arithmetic Asian call, I used the known price of a
+geometric Asian call as a control variate. That cut the variance by a factor of about 900. I also
+priced the contracts under Black-Scholes, local volatility, and Heston to measure how much the
+choice of model mattered.
+\end{keyresult}
+
+\section{The problem}
+
+A vanilla option depends only on the price at expiry. An \textbf{exotic option} depends
+on the path: whether the price
+touched a level, its average, or its lowest point. The market does not quote these
+options, so a model must price
+them. This report asks 2 questions:
+\begin{enumerate}
+  \item Real contracts check the path only on fixed dates. How large is the error of a formula that assumes continuous
+        checking, and can a simple correction remove it?
+  \item Three models that fit the same SPY volatility surface give the same vanilla prices. Do they give the same
+        exotic prices?
+\end{enumerate}
+
+\section{Contracts and market data}
+
+All contracts are on SPY, start on 2025-08-15 (spot USD 643.94), and expire in 1 year.
+The strike is the spot, and the
+barrier is 85\% of the spot. The rate (3.91\%), the dividend yield (0.87\%), and the
+volatility surface come from
+the volatility surface project. The 1-year at-the-money implied volatility is 16.55\%.
+
+\section{Discrete monitoring under Black-Scholes}
+
+The closed forms assume that the contract checks the path at every instant (Merton,
+1973, for the barrier; Goldman,
+Sosin, and Gatto, 1979, for the lookback). A contract that checks only on dates $\Delta
+t$ apart misses the dips between
+2 dates. The discrete barrier option is therefore worth more than the continuous one, and the discrete lookback is
+worth less.
+
+Broadie, Glasserman, and Kou (1997) showed that the discrete barrier option is very
+close to the continuous one with
+the barrier moved away from the spot by the factor $e^{\beta\sigma\sqrt{\Delta t}}$,
+with $\beta \approx 0.5826$. The
+same shift applies to the minimum of a lookback. The check uses Black-Scholes with
+400{,}000 paths at each frequency.
+The barrier price is the exact vanilla price minus a Monte Carlo estimate of the
+knocked-out part, which has much less
+noise.
+
+\qmtable{barrier_monitoring}{The down-and-out call (barrier 85\%) by monitoring frequency. Errors are formula minus
+Monte Carlo (MC).}
+\qmtable{lookback_monitoring}{The lookback call by monitoring frequency.}
+
+\begin{itemize}
+  \item \textbf{Barrier} (Table~\ref{tab:barrier_monitoring}). The continuous formula is too low by 0.67 (monthly),
+        0.38 (weekly), and 0.20 (daily), against a standard error of 0.01. With the shifted barrier, the error is 0.01
+        or less at every frequency.
+  \item \textbf{Lookback} (Table~\ref{tab:lookback_monitoring}). The effect is much larger, because the payoff depends
+        on the size of the minimum, not only on whether a level was crossed. The
+        continuous formula is too high by
+        14.0, 7.1, and 3.2. The shifted minimum cuts these errors to 1.5, 0.3, and 0.1.
+\end{itemize}
+
+\subsection*{The Asian call}
+
+The arithmetic average of lognormal prices has no simple distribution. \textbf{Turnbull
+and Wakeman} (1991) replace it
+by a lognormal with the same mean and variance, which gives a Black-type formula.
+\textbf{Monte Carlo with a control
+variate} uses the geometric average, which has an exact price, to remove most of the
+noise (the Monte Carlo project). The contract
+has 12 monthly fixings.
+
+\qmtable{asian_methods}{The Asian call by Monte Carlo, with and without the geometric control variate.}
+
+The control variate reduces the variance about 900 times
+(Table~\ref{tab:asian_methods}): 10{,}000 paths with it are
+more accurate than 100{,}000 paths without it. Turnbull-Wakeman gives 30.87 with no
+simulation, 0.07 (0.2\%) above the
+best Monte Carlo estimate.
+
+\section{Model risk: same smile, different exotic prices}
+
+Three models price the same contracts with 100{,}000 paths and daily monitoring (the
+Asian call fixes monthly):
+\begin{itemize}
+  \item \textbf{Black-Scholes} with the 1-year at-the-money volatility.
+  \item \textbf{Local volatility} from the arbitrage-free surface of the volatility surface project. It reprices every vanilla option of the surface.
+  \item \textbf{Heston} fitted to the SPY smile on the same date (from the volatility surface project), simulated with full truncation and 4 steps per
+        day.
+\end{itemize}
+
+\qmtable{model_prices}{Prices in USD under the 3 models. Largest s.e.: the largest Monte Carlo standard error in the
+column.}
+\qmtable{model_ratios}{Each exotic price divided by the vanilla call price of the same model.}
+
+\textbf{The vanilla call is the check} (Table~\ref{tab:model_prices}). Local volatility gives 51.64 against the market's
+51.72, within the Monte Carlo error. The Heston fit is not exact at this strike and expiry: its vanilla is 52.94 (53.23
+by the COS formula). Table~\ref{tab:model_ratios} therefore divides each price by the
+model's own vanilla price.
+
+\textbf{Black-Scholes is wrong for all 3 exotics}, because one volatility cannot show the skew or the term structure.
+\begin{itemize}
+  \item Down-and-out at 85\%: the knock-out costs 1.7\% of the vanilla price under Black-Scholes, but 6.0\% under local
+        volatility and 6.7\% under Heston. In the skew models, the volatility is higher
+        when the price falls, so the
+        price reaches the barrier more often.
+  \item Lookback: 1.66 times the vanilla under Black-Scholes, against 1.88 and 1.86 (13\% more). The minimum is lower
+        when the volatility rises as prices fall.
+  \item Asian: 0.595 times the vanilla under Black-Scholes, against 0.562 and 0.554. The average depends mostly on the
+        early months, where the SPY implied volatility is lower than the 1-year
+        volatility (12.1\% at 35 days against
+        16.5\% at 1 year).
+\end{itemize}
+
+\qmfigure{barrier_model_risk}{The cost of the knock-out, as a share of the vanilla price, for barriers from 70\% to
+97\% of the spot.}
+
+\textbf{Local volatility and Heston agree within about 1\%} on these contracts, although their dynamics differ. They do
+not agree everywhere (Figure~\ref{fig:barrier_model_risk}). For a barrier at 97\% of the
+spot, the order flips: the
+knock-out discount is 52.8\% under Black-Scholes, 51.0\% under local volatility, and
+48.9\% under Heston. A known
+difference explains this: Heston keeps a strong forward skew (the skew of the future
+smile), while local volatility
+flattens it. Both models fit today's vanilla prices; they differ in how the smile moves
+in the future, which the
+vanilla prices do not show.
+
+\section{What the results mean}
+
+An exotic-options desk must price the legal monitoring convention and quantify model
+risk after the models match the vanilla surface. A continuous-monitoring formula is not
+automatically a valid substitute for daily monitoring.
+
+The continuity correction reduces the discrete-monitoring error for barriers and
+lookbacks. The geometric-Asian control variate reduces Monte Carlo variance by about 900
+times, which makes repeated pricing and intraday risk updates practical.
+
+Black--Scholes misprices the exotic contracts even when it prices the vanilla check.
+Local volatility and Heston agree within about 1\% for the broad contracts in this
+sample, but they diverge near barriers because they imply different future smile
+dynamics.
+
+\paragraph{What I would check next} How close to spot does the barrier need to be before the difference between Heston and local
+volatility exceeds the Monte Carlo standard error?
+
+\section{Conclusions}
+
+\begin{enumerate}
+  \item \textbf{Discrete monitoring matters}, even daily. The Broadie-Glasserman-Kou shift brings the barrier price within 0.01 of Monte Carlo at each tested frequency and cuts the daily lookback error from 3.2 to
+        0.1.
+  \item \textbf{For Asian options}, the geometric control variate reduces the variance about 900 times.
+        Turnbull-Wakeman is within 0.2\%.
+  \item \textbf{Black-Scholes with one volatility misprices every exotic}, even when it prices the vanilla correctly.
+  \item \textbf{Local volatility and Heston} agree within about 1\% on these contracts but disagree for barriers near
+        the spot. A desk that prices barriers must choose a model for the future smile,
+        not only fit today's smile.
+\end{enumerate}
+
+\textbf{Limits.} One date, one maturity, and one strike. The Heston model does not fit the 1-year at-the-money call
+exactly, so the comparison uses ratios to each model's vanilla price. The autocallable
+note in the plan is not
+included.
+
+\end{document}

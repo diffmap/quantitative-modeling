@@ -1,0 +1,176 @@
+\documentclass[11pt]{article}
+\usepackage{../../../qmreport}
+
+\qmsubject{Econometrics}
+\qmtitle{Volatility Forecasting}
+\qmsubtitle{How do I build and compare one-day volatility forecasts for SPY?}
+
+\begin{document}
+\qmmaketitle
+
+\begin{keyresult}[What I built]
+I used five-minute returns to measure realized variance and daily returns to fit GARCH models. I
+compared six models, including EGARCH with Student-$t$ innovations, HAR-RV, and Realized GARCH. I
+refit the models every 21 days using the latest 1,000 observations and scored their forecasts over
+1,173 days. Realized GARCH had the lowest average QLIKE loss. GJR-GARCH with Student-$t$
+innovations had the lowest mean squared error.
+\end{keyresult}
+
+\section{The problem}
+
+Risk limits, option prices, and position sizes all need tomorrow's volatility.
+Volatility is not observed, but it
+\textbf{clusters}: a large move today makes a large move tomorrow more likely. This report compares 2 families of
+forecasts for the daily variance of SPY:
+\begin{itemize}
+  \item \textbf{GARCH-type models} use only daily returns. GJR-GARCH and EGARCH add the \textbf{leverage effect}: a fall
+        raises volatility more than a rise of the same size.
+  \item \textbf{Realized-variance models} (HAR-RV and Realized GARCH) also use intraday prices. The sum of squared
+        5-minute returns measures the variance of one day much more precisely than one squared daily return.
+\end{itemize}
+
+\section{Data}
+
+SPY close-to-close returns with dividends (in percent) come from daily adjusted prices.
+RV comes from the 1-minute SPY
+prices, sampled every 5 minutes (78 returns per day). The overnight return is the
+close-to-close return minus the
+open-to-close return. The squared overnight return is 43\% of the mean RV, so a measure
+from the trading session alone
+misses a large part of the daily variance.
+
+\qmtable{data_summary}{The data. Mean and standard deviation of the daily return in percent; RV in percent squared per day. Overnight share: the mean squared overnight return divided by the mean RV.}
+\qmfigure{data}{SPY daily returns and annualized realized volatility (log scale). The dashed line is the first
+out-of-sample forecast day.}
+
+\section{Models}
+
+With $\varepsilon_t = r_t - \mu = \sqrt{h_t}\,z_t$:
+\begin{align*}
+\text{GARCH:} \quad & h_t = \omega + \alpha\varepsilon_{t-1}^2 + \beta h_{t-1} \\
+\text{GJR-GARCH:} \quad & h_t = \omega + (\alpha + \gamma\,\mathbb{1}\{\varepsilon_{t-1}<0\})\varepsilon_{t-1}^2
+  + \beta h_{t-1} \\
+\text{EGARCH:} \quad & \ln h_t = \omega + \alpha(|z_{t-1}| - \sqrt{2/\pi}) + \gamma z_{t-1} + \beta \ln h_{t-1} \\
+\text{HAR-RV:} \quad & RV_{t+1} = b_0 + b_d RV_t + b_w \overline{RV}_{t-4:t} + b_m \overline{RV}_{t-21:t} + e_{t+1} \\
+\text{Realized GARCH:} \quad & \ln h_{t+1} = \omega + \beta\ln h_t + \gamma\ln RV_t, \quad
+  \ln RV_t = \xi + \varphi\ln h_t + \tau_1 z_t + \tau_2(z_t^2-1) + u_t
+\end{align*}
+The GARCH-type models use normal, Student-t, or Hansen skew-t innovations, all with mean
+0 and variance 1. They are
+fitted by maximum likelihood, and the tests check them against the \texttt{arch}
+package. HAR-RV (Corsi, 2009) is an
+OLS regression. Realized GARCH (Hansen, Huang, and Shek, 2012) maximizes the joint
+likelihood of the returns and RV.
+
+\section{In-sample fit}
+
+\qmtable{in_sample}{Full-sample fits (2,173 days). Lower AIC is better. Persistence: $\alpha + \gamma/2 + \beta$, or
+$\beta$ for EGARCH.}
+
+\begin{itemize}
+  \item \textbf{Fat tails matter most.} In every model, the Student-t improves the log-likelihood by about 75 to 80
+        over the normal. The skew-t adds another 12 to 16, with a skew between $-0.13$
+        and $-0.18$: large falls are
+        more likely than large rises.
+  \item \textbf{Leverage matters next.} GJR-GARCH and EGARCH beat GARCH by 31 to 47 in log-likelihood with the same
+        innovation. In GJR-GARCH with fat tails, a fall adds $\alpha + \gamma = 0.29$
+        times the squared return to
+        tomorrow's variance, and a rise adds only $\alpha = 0.01$. The best model by AIC
+        is EGARCH with skew-t.
+  \item \textbf{Volatility is very persistent} (0.95 to 0.999): a variance shock decays over months.
+  \item \textbf{Realized GARCH} has persistence 0.943 and $\varphi = 0.98$, so RV moves almost one for one with the
+        latent variance. Its $\tau_1 = -0.094$ is the leverage effect in the measurement
+        equation.
+\end{itemize}
+
+\qmtable{estimates}{Full-sample estimates with Student-t innovations. Robust (Bollerslev-Wooldridge) standard errors
+are in parentheses. They stay valid when the innovation distribution is wrong.}
+
+The GJR and EGARCH estimates are precise: the leverage terms are more than 5 standard
+errors from 0. GARCH-t is
+different. Its likelihood increases up to the limit $\alpha + \beta = 1$, outside the
+stationary region that the fit
+allows. The fit stops at $\alpha + \beta = 0.9993$, which is not a maximum, so its
+standard errors are not valid.
+The large standard error of $\nu$ (6.2) is a symptom of this problem.
+
+\section{Out-of-sample forecasts}
+
+Each model is fitted on a rolling window of the last 1,000 days and refitted every 21
+days, starting from its previous
+fit. Between refits the parameters stay fixed, and each forecast uses only past data.
+The 56 refits of 6 models take
+about 13 seconds. The forecast target is the RV of the next day.
+
+\qmtable{out_of_sample}{Mean QLIKE and MSE losses over 1,173 days, with two-sided paired t-test p-values against
+GARCH-t. The tests assume independent daily loss differences and do not adjust for
+multiple comparisons.}
+
+\begin{itemize}
+  \item Under \textbf{QLIKE}, Realized GARCH (0.315) and EGARCH-t (0.320) have the lowest mean losses. Their paired
+        t-test p-values against GARCH-t are 0.008 and below 0.001. GJR-t also has lower
+        mean loss ($p = 0.001$).
+        These p-values do not correct for serial dependence or multiple tests.
+  \item Under \textbf{MSE}, the differences from GARCH-t are not statistically clear. A few days with very large
+        variance dominate MSE. QLIKE uses the ratio of the target to the forecast, so
+        every day counts.
+\end{itemize}
+
+\qmtable{mincer_zarnowitz}{Mincer-Zarnowitz regressions $RV_{t+1} = a + b\,\hat h_{t+1} + e$, with Newey-West errors.
+An unbiased forecast has $a = 0$ and $b = 1$.}
+
+The symmetric GARCH models have slope $b = 0.62$ to 0.64
+(Table~\ref{tab:mincer_zarnowitz}): they react too much, so
+their high forecasts are too high. The joint test does not reject them ($p = 0.09$ and
+0.13), which shows its low power.
+EGARCH-t and HAR-RV have the right slope but a negative intercept, and the test rejects
+them. Realized GARCH is closest
+to unbiased ($a = -0.02$, $b = 0.95$, $p = 0.076$).
+
+\qmtable{qlike_by_year}{Mean QLIKE by year.}
+
+The ranking is not stable (Table~\ref{tab:qlike_by_year}). Realized GARCH is best in
+2021 and 2023, and EGARCH-t is
+best in 2022, 2024, and 2025.
+
+\qmfigure{april_2025}{Forecasts and realized volatility around the April 2025 sell-off (annualized).}
+
+\textbf{April 2025} (Figure~\ref{fig:april_2025}). On 2025-04-07 the realized volatility was 115\%, and all forecasts
+were between 39\% and 73\%: no model forecasts a jump. The models differ in how they
+respond. On 2025-04-09 SPY rose
+10\%. The symmetric GARCH models treated this rise like a fall and forecast 86\% to 92\% for the next day. EGARCH-t
+forecast 34\%, because in EGARCH a large rise lowers the variance. The realized value
+was 73\%. The models that use RV
+(HAR-RV 58\%, Realized GARCH 61\%) were closest.
+
+\section{What the results mean}
+
+A risk team uses one-day variance forecasts for limits, margin, hedging, and position
+sizing. The relevant test is not the in-sample likelihood. It is the out-of-sample loss
+of the forecast that follows the information available at the decision time.
+
+Realized GARCH and EGARCH-t have the lowest mean QLIKE losses. The paired t-tests
+compare each model with GARCH-t, but they assume independent daily differences and do
+not adjust for multiple comparisons. MSE does not separate the models because a small
+number of large variance days dominate the loss. Intraday data help most after a shock,
+when one squared daily return is a poor measure of the next day's variance.
+
+\paragraph{What I would check next} Does the ranking under QLIKE persist at longer horizons or for ETFs with less reliable intraday
+prices?
+
+\section{Conclusions}
+
+\begin{enumerate}
+  \item In sample, Student-t innovations, then the leverage effect, give the largest gains. Skew-t adds a smaller gain.
+  \item Out of sample, Realized GARCH and EGARCH-t have the lowest mean QLIKE losses.
+  \item The loss function matters: MSE cannot separate the models in 1,173 days.
+  \item Intraday data helps most after a shock, when one squared return is a poor measure of the variance. HAR-RV in
+        levels did not gain as much as Realized GARCH. A likely reason, not tested here,
+        is that OLS in levels gives
+        too much weight to the largest days.
+\end{enumerate}
+
+\textbf{Limits.} One asset and 1-day forecasts only. The out-of-sample models use Student-t or normal innovations;
+skew-t is compared only in sample.
+
+\end{document}

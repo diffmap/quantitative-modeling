@@ -1,0 +1,39 @@
+name: qmodel
+channels:
+  - conda-forge
+dependencies:
+  - python=3.11
+  - pip
+  - numpy>=2.0
+  - scipy>=1.11
+  - pandas>=2.1
+  - polars>=1.0
+  - pyarrow>=14.0
+  - requests>=2.31
+  - xlrd>=2.0
+  - openpyxl>=3.1
+  - yfinance>=0.2.40
+  - statsmodels>=0.14
+  - arch-py>=6.3
+  - scikit-learn>=1.4
+  - cvxpy>=1.5
+  - control>=0.10
+  - pymc>=5.10
+  - quantlib-python>=1.32
+  - numba
+  - joblib
+  - matplotlib>=3.8
+  - ipykernel
+  - nbformat
+  - nbclient
+  - nbconvert
+  - pytest>=8.0
+  # particles 0.4 pins numpy<2 but runs on numpy 2. Install it after the env:
+  #   pip install --no-deps particles==0.4
+  - pip:
+      - pyvinecopulib>=0.6
+      - mapie>=0.8
+      - torch>=2.5
+      - nonlinear-benchmarks>=1.0
+      - pysindy>=2.0
+      - pydmd>=2025.1

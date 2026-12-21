@@ -1,0 +1,191 @@
+\documentclass[11pt]{article}
+\usepackage{../../../qmreport}
+
+\qmsubject{Econometrics}
+\qmtitle{Multivariate Dependence}
+\qmsubtitle{How do I model four ETF returns together and turn that model into portfolio risk?}
+
+\begin{document}
+\qmmaketitle
+
+\begin{keyresult}[What I built]
+I fit a GJR-GARCH model with Student-$t$ innovations to each ETF so I could model volatility and
+cross-asset dependence separately. I joined the standardized returns with Gaussian, Student-$t$,
+Clayton, Gumbel, and vine copulas. For each fit, I simulated portfolio returns and backtested the
+99\% loss threshold. The Gaussian, Student-$t$, Clayton, and vine models gave 25 to 28 breaches
+against 24.8 expected. I also tested time-varying correlation with DCC and BEKK models.
+\end{keyresult}
+
+\section{The problem}
+
+A portfolio VaR needs the joint distribution of the asset returns. This report looks at
+2 parts of it:
+\begin{itemize}
+  \item \textbf{How the correlation changes over time.} DCC and BEKK let the correlation follow the recent returns.
+  \item \textbf{The shape of the dependence.} A correlation is one number for the whole distribution, but in a crash
+        assets can fall together more than the correlation implies. A \textbf{copula}
+        holds the dependence apart from
+        the margins (Sklar's theorem): $F(x_1, \dots, x_d) = C(F_1(x_1), \dots,
+        F_d(x_d))$.
+\end{itemize}
+
+\section{Data and margins}
+
+Daily returns of SPY (US equity), EFA (developed international equity), EEM
+(emerging-market equity), and HYG (US
+high-yield bonds), from 2007-04-12 to 2026-11-18. All models are fitted on the
+\textbf{training period} (2,450 days to
+2016-12-30) and tested with \textbf{fixed parameters} on the next 2,484 days. The GARCH and DCC/BEKK filters still run
+forward, so the volatility and the correlation change in the test period.
+
+Each asset gets a GJR-GARCH(1,1) with Student-t innovations (the volatility forecasting
+project). The standardized residuals go through the
+fitted $t$ distribution function to give values $u \in (0, 1)$. The copulas are fitted
+to these values, so they hold
+only the dependence that is left after the volatility clusters are removed.
+
+\qmtable{margins}{GJR-GARCH(1,1) with Student-t innovations, fitted on the training period. Vol.: volatility per year.}
+
+\section{Static copulas}
+
+\begin{itemize}
+  \item \textbf{Gaussian}: the correlation matrix of the normal scores. No tail dependence.
+  \item \textbf{Student-t}: $R_{ij} = \sin(\pi\tau_{ij}/2)$ from Kendall's tau, and one $\nu$ for all pairs. Each pair has
+        the same tail dependence in both tails.
+  \item \textbf{Clayton} and \textbf{Gumbel}: one parameter for all 6 pairs. Clayton has lower tail dependence only,
+        Gumbel upper tail dependence only. The 4-dimensional Gumbel density uses the
+        formula of Hofert, Mächler, and
+        McNeil (2012).
+  \item \textbf{C-vine}: 6 pair copulas in 3 trees. Tree 1 joins a root asset with each other asset; tree 2 joins the
+        next root with each remaining asset, conditional on the first root; and so on.
+        Each pair copula is chosen by
+        AIC from independence, Gaussian, Student-t, Clayton, Gumbel, and survival
+        Clayton and Gumbel. A C-vine is one
+        class of R-vine.
+\end{itemize}
+The tests check the pair copulas against \texttt{pyvinecopulib}, and check that a C-vine
+with Gaussian pairs and
+partial correlations gives the Gaussian copula density.
+
+\qmtable{copula_fit}{Fit on the training period, and the log-likelihood on the test period with the same parameters.}
+
+\begin{itemize}
+  \item \textbf{The t copula fits much better than the Gaussian copula}: its AIC is 200 points lower for one more
+        parameter ($\nu = 8.6$).
+  \item \textbf{The C-vine adds little}: its AIC is 5 points lower than that of the t copula, and all 6 pairs select
+        the Student-t family. On the test period its log-likelihood is lower than that
+        of the t copula (3209 against
+        3212).
+  \item \textbf{Clayton and Gumbel fit badly.} One parameter must serve 6 pairs with Kendall's tau from 0.41 to 0.68.
+        The fits give $\tau = 0.38$ (Clayton) and $\tau = 0.49$ (Gumbel).
+\end{itemize}
+
+\qmtable{vine}{The C-vine. Student-t parameters: correlation and degrees of freedom. The root of tree 1 (EFA) has the
+largest sum of $|\tau|$.}
+
+\section{Tail dependence}
+
+\qmtable{tail_dependence}{$P(\text{both in the tail})/q$ at $q = 5\%$ for the training data, and for 200,000 draws from
+the fitted Gaussian and t copulas (the same value in both tails). t limit: the tail
+dependence $\lambda$ of the t
+copula.}
+
+\begin{itemize}
+  \item \textbf{The lower tail dependence is stronger than the upper.} At $q = 5\%$, the data give 0.49 to 0.91 in the
+        lower tail and 0.24 to 0.49 in the upper tail.
+  \item \textbf{The Gaussian and t copulas are symmetric}, so they give too little lower tail dependence (0.31 to 0.62)
+        and too much upper tail dependence. The t copula is closer in the lower tail, by
+        0.01 to 0.05.
+  \item For SPY and EEM, the Gaussian copula falls toward 0 as $q$ gets small, while the t copula stays near 0.5. The
+        data stay at 0.7 to 0.85 up to $q = 0.1$. Small-$q$ values are noisy: $q =
+        0.005$ is about 12 days.
+\end{itemize}
+
+\qmfigure{tail_dependence}{$P(U < q, V < q)/q$ and $P(U > 1-q, V > 1-q)/q$ for SPY and EEM.}
+\qmfigure{scatter}{Normal scores of SPY and EEM: the data and one sample of the same size from 3 fitted copulas. The
+one-parameter copulas are too weak for this pair; Clayton clusters in the lower-left
+corner, Gumbel in the
+upper-right corner.}
+
+\section{Dynamic correlation}
+
+Both models update a matrix each day with $M_t = (1-a-b)\bar M + a\,x_{t-1}x_{t-1}^\top
++ b\,M_{t-1}$, where $\bar M$
+is the sample mean of $xx^\top$. In \textbf{scalar BEKK}, $x$ is the demeaned return and
+$M_t$ is the covariance. In
+\textbf{DCC} (Engle, 2002), $x$ is the GJR-t standardized residual and $R_t = \mathrm{diag}(M_t)^{-1/2} M_t
+\,\mathrm{diag}(M_t)^{-1/2}$ is the correlation. Both are fitted by Gaussian quasi maximum likelihood.
+
+\begin{itemize}
+  \item DCC: $a = 0.033$, $b = 0.943$. BEKK: $a = 0.058$, $b = 0.936$. BEKK is more persistent ($a + b = 0.994$
+        against 0.975). A likely reason, not tested here, is that its one pair $(a, b)$
+        must also fit the variances.
+  \item The SPY-EEM correlation from DCC is between 0.38 (December 2024) and 0.91 (December 2011). Its yearly mean is
+        0.83 to 0.87 from 2007 to 2012 and 0.68 to 0.79 after 2012.
+\end{itemize}
+
+\qmfigure{correlation}{Correlation of SPY and EEM from DCC and scalar BEKK, fitted on the training period.}
+
+\section{Out-of-sample portfolio VaR}
+
+The portfolio holds 25\% in each ETF. For each test day, each method gives the 1-day VaR
+at 95\% and 99\%:
+\begin{itemize}
+  \item \textbf{Copula methods}: $r_i = \mu_i + \sqrt{h_{i,t}}\,z_i$ with the GJR-t variance of that day, and the
+        copula joins the $z_i$. The VaR is the quantile of 20,000 simulated portfolio
+        losses.
+  \item \textbf{DCC-normal} and \textbf{BEKK-normal}: the portfolio return is normal with variance $w^\top H_t w$.
+\end{itemize}
+
+\qmtable{var_backtest}{Breaches over 2,484 test days (124.2 expected at 95\%, 24.8 at 99\%), with the p-values of the
+Kupiec test and the Christoffersen independence test.}
+
+\begin{itemize}
+  \item \textbf{At 99\%, all copulas pass except Gumbel.} The Gaussian, t, Clayton, and C-vine copulas give 25 to 28
+        breaches. Over 5 random seeds their counts are 25 to 31, so the differences
+        between them are simulation
+        noise. Their mean 99\% VaR is 2.11\% to 2.23\%.
+  \item \textbf{Gumbel fails} (47 breaches; 43 to 51 over the seeds). It has no lower tail dependence and too weak a
+        dependence, so its mean 99\% VaR (1.84\%) is too small.
+  \item \textbf{DCC-normal and BEKK-normal fail at 99\%} (37 and 40 breaches): the normal tails are too thin. At 95\%,
+        BEKK-normal has too few breaches (102, $p = 0.035$).
+  \item \textbf{The breaches of the static copulas cluster}: their independence p-values are 0.025 to 0.040, against
+        0.12 and 0.17 for DCC and BEKK. A likely reason, not tested here, is that the copula methods keep the
+        dependence fixed.
+\end{itemize}
+
+\section{What the results mean}
+
+A portfolio-risk team needs the joint distribution of losses, not only a volatility
+forecast for each asset. The model must represent both changing dependence and the
+stronger co-movement that appears in a sell-off.
+
+With GJR-GARCH-t margins, 4 of 5 copulas pass the 99\% breach test. Gumbel produces 47
+breaches against about 25 expected because it does not represent lower-tail dependence.
+DCC-normal and BEKK-normal fail at 99\% because normal tails are too thin. Dynamic
+correlation does not repair an inadequate marginal tail model.
+
+The Student-t copula improves fit substantially over the Gaussian copula. The C-vine
+adds little for this four-asset portfolio, so its extra complexity needs a separate
+validation benefit.
+
+\paragraph{What I would check next} Does a dynamic correlation model with Student-$t$ innovations improve on the static copulas once
+both use the same marginal distributions?
+
+\section{Conclusions}
+
+\begin{enumerate}
+  \item For this portfolio VaR, the margins matter more than the copula: with GJR-t margins, 4 of the 5 copulas pass.
+  \item A copula with no dependence in the loss tail fails: Gumbel has about twice the expected 99\% breaches.
+  \item The t copula fits much better than the Gaussian. For 4 ETFs, the C-vine adds little.
+  \item The data have more lower than upper tail dependence. No fitted copula matches this for each pair.
+  \item Dynamic correlation with normal tails gives too many 99\% breaches, but fewer clustered breaches. A DCC model
+        with a t copula would combine the 2; this project does not build it.
+\end{enumerate}
+
+\textbf{Limits.} One portfolio of 4 positively dependent ETFs and one train-test split. Parameters are not refitted in
+the test period. Rotated Clayton and Gumbel (90 and 270 degrees) and asymmetric copulas
+(skew-t) are left out. A
+general R-vine search (Dißmann et al., 2013) is replaced by a C-vine.
+
+\end{document}

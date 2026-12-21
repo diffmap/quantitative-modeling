@@ -1,0 +1,279 @@
+\documentclass[11pt]{article}
+\usepackage{../../../qmreport}
+
+\qmsubject{Econometrics: causal inference}
+\qmtitle{Linear Regression with a Hilbert-Space-Valued Covariate}
+\qmsubtitle{How do I adjust a regression for an entire implied-variance surface?}
+
+\begin{document}
+\qmmaketitle
+
+\begin{keyresult}[What I built]
+I simulated surfaces with known effects so I could check which coefficients the regression
+recovered. I represented each surface with cubic B-splines and used its principal component scores
+as regression inputs. For the intervals, I estimated the eigenfunctions again in each bootstrap
+sample. I then hid a confounding signal in a component with little variance. The usual 95\%
+variance cutoff dropped that component and left an upward bias of 1.72 in the first coefficient.
+\end{keyresult}
+
+\section{The problem}
+
+The model is
+\[
+Y_i = \alpha + \beta^\top X_i + \langle \gamma, Z_i \rangle + \varepsilon_i, \qquad
+E[\varepsilon_i \mid X_i, Z_i] = 0,
+\]
+with $X_i \in \mathbb{R}^4$, $Z_i \in \mathcal{H} = L^2(D)$, and $\gamma \in
+\mathcal{H}$. The parameter of interest is
+$\beta$. The covariate $Z_i$ is the implied-variance surface on day $i$. Its domain $D$ is the set of
+(log-moneyness $k$, maturity $\tau$) points with option quotes:
+$-0.05 - 0.35\sqrt{\tau} \le k \le 0.02 + 0.15\sqrt{\tau}$ for $\tau \in [0.02, 1]$. $D$ is not a rectangle, and its
+points have no natural order. Li, Hoch, and Kosorok develop the method for this case.
+Their application uses brain
+images.
+
+When the controls $X$ move with the surface, a regression of $Y$ on $X$ alone has
+omitted-variable bias. A regression
+on all 2,743 pixels is not possible with $n = 500$. HS-PCR replaces the surface with its
+first $m$ principal component
+scores.
+
+\section{The method}
+
+\begin{enumerate}
+  \item \textbf{Basis.} Cubic tensor B-splines $\psi^*_1, \dots, \psi^*_N$ on the bounding box of $D$. The Gram matrix
+        $L_{\ell\ell'} = \langle\psi^*_\ell, \psi^*_{\ell'}\rangle$ has the eigenpairs $(\Lambda, \Gamma)$. The
+        whitener $L_*^{-1/2} = \Lambda^{-1/2}\Gamma^\top$ uses only the eigenvalues
+        above $10^{-8}$ of the largest. It
+        gives an orthonormal basis $\psi$.
+  \item \textbf{AS-PCA.} The covariance of the coordinates $\langle\psi_\ell, Z_i\rangle$ has the eigenpairs
+        $(\hat\lambda_j, \hat\omega_j)$, and $\hat\phi_j = \sum_\ell \hat\omega_{j\ell}\psi_\ell$.
+  \item \textbf{Choice of $m$.} The smallest $m$ with
+        $\sum_{j \le m}\hat\lambda_j > 0.95\, P_n\|Z - \bar Z\|^2$.
+  \item \textbf{Regression.} $\hat\theta = \{P_n(\hat U\hat U^\top)\}^{-1}P_n(\hat U Y)$ with
+        $\hat U = (1, X^\top, \langle\hat\phi_1, Z\rangle, \dots, \langle\hat\phi_m, Z\rangle)^\top$ (paper equation 3).
+  \item \textbf{Inference.} The nonparametric bootstrap. Each bootstrap sample estimates the eigenfunctions again, and
+        their signs are aligned to the full-sample $\hat\phi_j$. The interval is the
+        percentile interval.
+\end{enumerate}
+
+Paper Theorem 16 gives the influence function of $\hat\theta$. It has a term $L_0$ from
+the error of $\hat\phi_j$.
+That term is not zero in general, so the OLS-SE interval is not valid. The bootstrap
+includes that term.
+
+\textbf{Deviations from the paper.} (a) The paper prints the PVE rule with $1 - \tau$ and $\tau = 0.95$. That rule
+gives $m = 1$ for the paper's own designs, but the paper reports $m = 6$. This project
+uses $\tau$. (b) The paper
+recommends Rademacher wild weights. These weights have mean 0, but the paper's
+assumption A5 requires positive weights
+with mean 1. This project uses multinomial weights, which satisfy A5. (c) The paper uses
+bivariate splines on
+triangulations. This project uses tensor B-splines with the Gram correction of step 1.
+
+\section{The designs}
+
+The surfaces follow paper section 5.1:
+$Z_i = \mu + \sum_j \lambda_j^{1/2}U_{ij}\phi_j$ with $U_{ij} \sim N(0, 1)$. The paper's eigenfunctions are brain
+eigenimages. This project uses 7 closed-form surface shapes, orthonormal on $D$
+(Figure~\ref{fig:surface_modes}). The
+other parameters are those of the paper: $\alpha = 1$, $\beta = (1, 1, 1, 1)$,
+$\varepsilon_i \sim N(0, 1)$, and
+$e_i \sim N(0, \Omega)$ with $\Omega_{\ell\ell'} = 0.5^{|\ell - \ell'|}$.
+
+\begin{itemize}
+  \item \textbf{Independent} (the paper design). $\lambda = (3.5, 3, 2.5, 2, 1.5, 1)$,
+        $\gamma = 1.5\phi_1 + \phi_2 + 2\phi_3 + 2.5\phi_4 + 1.5\phi_5 + 3\phi_6$, and $X_i = e_i$.
+  \item \textbf{Confounded.} As independent, but $X_{i\ell} = 0.6\,U_{i\ell} + 0.8\,e_{i\ell}$ for $\ell = 1, \dots, 4$.
+  \item \textbf{Hidden.} As confounded, plus mode 7 (the put wing) with $\lambda_7 = 0.3$ and $\gamma_7 = 3$. The
+        first control also loads on it: $X_{i1} = 0.6\,U_{i1} + 0.6\,U_{i7} +
+        0.53\,e_{i1}$.
+\end{itemize}
+
+\qmfigure{surface_modes}{The mean implied-variance surface and the 7 modes $\phi_j$ on the domain $D$. Mode 6 is a
+local bump at $k = -0.05$, $\tau = 0.12$. Mode 7 is active only in the hidden design.}
+
+\section{Choosing the basis}
+
+\qmtable{basis_diagnostic}{Cubic spline bases with 8 to 24 interior knots on each axis. N: the number of splines.
+rank: the rank after the cut. phi 6 out: the share (\%) of $\|\phi_6\|^2$ outside the
+span. delta $n$:
+$10^3\,\hat\delta_n$ (paper equation 1). p $n$: the p-value of $\hat T_n$ (equation 2). Each test uses 1 sample of
+size $n$ from the independent design.}
+
+The bump mode $\phi_6$ is the hardest mode for the basis
+(Table~\ref{tab:basis_diagnostic}). With 8 or 12 knots, the
+test rejects A2 at both sample sizes. With 16 knots, it accepts A2 at $n = 500$ ($p =
+0.31$) and rejects it at
+$n = 2000$ ($p = 0.017$). The basis must become finer as $n$ grows, because $\delta_n$ must fall faster than $1/n$.
+With 20 knots, $\hat\delta_n = 1.8 \times 10^{-4}$, and the test accepts A2 at both
+sizes. This report uses 20 knots:
+479 splines and rank 461 after the cut.
+
+\section{One sample, step by step}
+
+This section uses 1 sample of $n = 500$ from the confounded design. The PVE rule selects
+$m = 6$.
+Figure~\ref{fig:eigenfunction_alignment} compares the estimated eigenfunctions with the
+true ones. The diagonal is 0.92
+to 0.99, but $\hat\phi_1$ and $\hat\phi_2$ mix: $\langle\hat\phi_1, \phi_2\rangle =
+0.33$. Paper Theorem 10 gives the
+error of $\hat\phi_j$ in the direction of $\phi_k$ as proportional to $1/(\lambda_j -
+\lambda_k)$. Here the gaps are
+only 0.5.
+
+\qmfigure[0.5\linewidth]{eigenfunction_alignment}{$\langle\hat\phi_j, \phi_k\rangle$ for 1 sample of $n = 500$. A
+perfect estimate gives the identity matrix.}
+
+\qmtable{one_sample}{Estimates and 95\% intervals for 1 sample of $n = 500$ (confounded design). boot: the bootstrap
+percentile interval from 999 samples. OLS: the OLS-SE interval. X only: the OLS of $Y$
+on $X$ alone.}
+
+Table~\ref{tab:one_sample} shows 3 results:
+\begin{itemize}
+  \item HS-PCR gives $\hat\beta$ from 0.95 to 1.04. The OLS of $Y$ on $X$ alone gives 2.30, 0.82, 2.31, and 2.69.
+  \item Single coefficients $\hat\gamma_j$ are less accurate. For example, $\hat\gamma_2 = 0.10$ for the true value
+        1.0. The rotation of $\hat\phi_1$, $\hat\phi_2$, and $\hat\phi_3$ causes these errors.
+  \item The bootstrap intervals for $\gamma_j$ contain 5 of the 6 true values. The OLS-SE intervals are 6 to 23 times
+        shorter, and they miss all 6.
+\end{itemize}
+
+\qmfigure{gamma_surface}{The true $\gamma$, the HS-PCR estimate $\hat\gamma = \sum_j\hat\gamma_j\hat\phi_j$, and the
+difference, on 1 color scale.}
+
+The function $\hat\gamma(\cdot)$ has a relative $L^2$ error of only 2.0\%
+(Figure~\ref{fig:gamma_surface}). A rotation
+of the eigenfunctions inside their span changes the coordinates $\hat\gamma_j$, but it
+does not change the function.
+AS-PCA estimates the 6-dimensional span well. It estimates the directions in that span
+less well when the eigenvalue
+gaps are small.
+
+\section{Monte Carlo study: the paper design}
+
+The study repeats each design 200 times for each sample size. Each repetition uses 199
+bootstrap samples. $m$ stays at
+the true number of modes, as in paper Theorem 16. With 200 repetitions, the standard
+error of a 95\% coverage rate is
+1.5 percentage points.
+
+\qmtable{mc_accuracy}{Bias and RMSE of HS-PCR, independent design, 200 repetitions. The number in each column
+header is the sample size $n$.}
+
+\qmtable{mc_coverage}{Coverage (\%) of the 95\% intervals, independent design, by sample size $n$. boot: the
+bootstrap, in which each sample estimates the eigenfunctions again. OLS: the OLS-SE
+interval on the estimated scores.}
+
+\begin{itemize}
+  \item \textbf{$\alpha$ and $\beta$} (Table~\ref{tab:mc_accuracy}). The bias is 0.021 or less. The RMSE falls from
+        0.11--0.14 at $n = 100$ to 0.022--0.031 at $n = 2000$. Both interval methods cover 92\% to 96.5\%
+        (Table~\ref{tab:mc_coverage}).
+  \item \textbf{$\gamma_j$.} At $n = 100$ the bias is $-0.17$ to $-0.77$. At $n = 2000$ it is less than 0.09 in absolute
+        value. The RMSE at $n = 2000$ is 0.12 to 0.37, which is 4 to 17 times the RMSE
+        of $\beta$.
+  \item \textbf{Coverage of $\gamma_j$.} The bootstrap covers 90\% to 98.5\%. The OLS-SE interval covers only
+        3.5\% to 32\%, and it does not improve with $n$. The error of $\hat\phi_j$ and the sampling error of
+        $\hat\gamma_j$ both fall at the $1/\sqrt{n}$ rate. So their ratio does not change with $n$.
+\end{itemize}
+
+\qmfigure{coverage}{Mean coverage of the 95\% intervals for $\beta$ (left) and $\gamma$ (right). The oracle uses the
+true scores $\langle\phi_j, Z_i\rangle$, which are not available with real data.}
+
+\qmtable{mc_eigenvalues}{Eigenvalue estimates, independent design (the equivalent of paper Table 1). The mean and
+$100 \times$ MSE of $\hat\lambda_j$ by sample size $n$.}
+
+The MSE of $\hat\lambda_j$ falls 3.2 to 4.9 times from $n = 500$ to $n = 2000$, close to
+the $1/n$ rate
+(Table~\ref{tab:mc_eigenvalues}). At $n = 100$, $\hat\lambda_1$ has a bias of $+0.37$ and $\hat\lambda_6$ has a bias of
+$-0.11$: the sample eigenvalues spread out. The PVE rule selects $m = 6$ in 194 of 200 samples at $n = 100$, and in all
+samples at $n = 500$ and $n = 2000$.
+
+\textbf{Why the 3 methods agree for $\beta$.} In this design, as in the paper's design, $Z - \mu$ has exactly 6 modes.
+The span of $\hat\phi_1, \dots, \hat\phi_6$ is then the span of $\phi_1, \dots, \phi_6$,
+up to the basis error.
+$\hat\beta$ depends only on this span, so it is equal to the oracle estimate to 3 decimals. With real surfaces, $Z$ has
+a tail of small eigenvalues, and the estimated span changes from sample to sample. These
+designs cannot show that
+effect.
+
+\section{Confounding through the surface}
+
+\qmtable{mc_confounded}{Bias of $\hat\beta$ and coverage (\%) of the HS-PCR bootstrap interval, confounded design.}
+
+The OLS of $Y$ on $X$ alone has a bias of $+1.16$ to $+1.65$ in $\beta_1$, $\beta_3$,
+and $\beta_4$, and the bias does
+not fall with $n$ (Table~\ref{tab:mc_confounded}). HS-PCR has a bias of less than 0.007,
+and its bootstrap intervals
+cover 92\% to 95.5\%. HS-PCR controls for the surface with 6 regressors in place of
+2,743 pixels.
+
+\section{When the PVE rule drops the confounder}
+
+The PVE rule selects components by their variance in $Z$. It does not use $X$ or $Y$. In
+the hidden design, the first
+6 modes explain $13.5/13.8 = 97.8\%$ of the variance. So the rule selects $m = 6$ (in all 400 samples) and drops the
+put wing, which confounds $X_1$.
+
+\qmtable{mc_hidden}{Bias of $\hat\beta$ and coverage (\%) of the bootstrap interval, hidden design. $m = 6$ is the PVE
+choice.}
+
+With $m = 6$, $\hat\beta_1$ has a bias of $+1.72$ to $+1.73$, and the bootstrap interval
+covers $\beta_1$ in 0 of 200
+samples (Table~\ref{tab:mc_hidden}). The bias spreads to $\hat\beta_2$ ($-0.58$) through
+the correlation of the controls.
+The bootstrap cannot detect this bias, because it measures variance and not omitted
+components. With $m = 7$, the bias
+is 0.010 or less and the coverage is 91.5\% to 95\%.
+
+\qmfigure{m_sensitivity}{One sample of $n = 2000$ from the hidden design. Left: $\hat\beta_1$ and its 95\% bootstrap
+interval for each $m$. Right: the cumulative PVE.}
+
+In Figure~\ref{fig:m_sensitivity}, $\hat\beta_1$ stays between 2.68 and 2.93 for $m = 1$
+to 6, and all of these
+intervals exclude 1. At $m = 7$, $\hat\beta_1 = 0.90$ with the interval (0.83, 1.01).
+Mode 7 carries less than 3\% of
+the variance of $Z$, but it carries all of the remaining bias. A stable estimate across
+$m$ is therefore not evidence
+that the control is sufficient.
+
+\section{What the results mean}
+
+A researcher may need to estimate the effect of a scalar variable while controlling for
+a full market surface. For example, the outcome could be pricing error, hedge P\&L, or a
+risk measure, while the implied-volatility surface captures the market state.
+
+Omitting relevant surface modes creates bias of about 1.2 to 1.7 in the coefficient of
+interest. HS-PCR reduces the bias below 0.007 in the simulated designs. Classical OLS
+intervals cover the functional coefficients only 3.5\% to 32\% of the time because they
+ignore uncertainty from estimating the eigenfunctions. Bootstrap intervals that
+re-estimate the eigenfunctions cover 90\% to 98.5\%.
+
+The explained-variance rule can omit a low-variance confounding mode. A mode that
+explains little surface variation can still create a large coefficient bias if it
+correlates with both the treatment and the outcome.
+
+\paragraph{What I would check next} How does the estimated coefficient change as I add components beyond the 95\% variance cutoff and
+refit the eigenfunctions in each bootstrap sample?
+
+\section{Conclusions}
+
+\begin{enumerate}
+  \item HS-PCR controls for a confounder that is a surface on an irregular domain. The bias of $\hat\beta$ falls from
+        $+1.2$ to $+1.7$ to less than 0.007.
+  \item The basis must be fine enough for the sample size. The A2 diagnostic finds a basis that is too coarse.
+  \item Inference on $\gamma_j$ needs the bootstrap that estimates the eigenfunctions again. The OLS-SE intervals
+        cover $\gamma_j$ at only 3.5\% to 32\%.
+  \item The function $\hat\gamma(\cdot)$ is stable. The single coefficients $\hat\gamma_j$ are not stable when the
+        eigenvalue gaps are small.
+  \item The PVE rule can drop a confounding mode with a small variance. A researcher must examine $\hat\beta$ for $m$
+        well past the PVE choice, or select components by their correlation with $X$ and
+        $Y$, as in post-double
+        selection (the planned double ML project).
+\end{enumerate}
+
+\textbf{Limits.} The data are synthetic. In each design $Z$ has exactly 6 or 7 modes, as in the paper. With an infinite
+spectrum, the eigenfunction error also affects $\hat\beta$. The study keeps $m$ fixed.
+Theorem 16 does not cover an $m$
+that the data choose.
+
+\end{document}

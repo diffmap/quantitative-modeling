@@ -1,0 +1,569 @@
+\documentclass[11pt]{article}
+\usepackage{../../qmreport}
+
+% The same look as keyresult, but the box can continue on the next page.
+\newtcolorbox{keyidea}[1][Key idea]{%
+  enhanced, breakable, colback=qmpanel, colframe=qmaccent, boxrule=0pt, leftrule=3pt,
+  arc=0pt, outer arc=0pt, left=10pt, right=10pt, top=6pt, bottom=6pt,
+  fonttitle=\sffamily\bfseries\small, coltitle=qmaccent, colbacktitle=qmpanel,
+  title={#1}, attach title to upper={\par\vspace{2pt}}, before skip=0.8em, after
+  skip=0.8em}
+
+\qmsubject{Derivatives pricing}
+\qmtitle{Multiscale Stochastic Volatility}
+\qmsubtitle{How do I connect the time scales in SPY returns to the shape of its option smile?}
+
+\begin{document}
+\qmmaketitle
+
+\begin{keyresult}[What I built]
+I removed the intraday pattern from five-minute SPY returns and estimated the fast time scale with
+a variogram and a spectrum. I checked the first-order pricing approximation against Heston prices
+before fitting fast and slow factors to 140 SPY option quotes. The two-factor fit had a root mean
+square error of 2.02 volatility points. The fast-only and slow-only fits gave 4.46 and 2.84
+points. I also applied the expansion to short-rate models.
+\end{keyresult}
+
+\section{The problem}
+
+The Black-Scholes model has one constant volatility. Real volatility is random, and it
+changes on more than one time
+scale: one part goes away in days, another part stays for months. A model with a random
+volatility (for example
+Heston) has more parameters, and its volatility factor is not observed. Fouque,
+Papanicolaou, Sircar and S{\o}lna
+(2011) use the separation of the time scales: they expand the price in the 2 small parameters $\varepsilon$ (the time
+scale of the fast factor) and $\delta$ (the rate of the slow factor). To first order,
+the price depends only on a small
+number of \textbf{group parameters}. The model details are not necessary.
+
+This report asks 5 questions:
+\begin{enumerate}
+  \item Does SPY volatility have a fast time scale, and how long is it?
+  \item How accurate is the first-order price, against a model with an exact price?
+  \item How well does the first-order implied volatility formula fit the SPY surface, and are its parameters stable?
+  \item How does the same expansion change the bond prices of 3 short-rate models?
+  \item Do the different methods for a bond option give the same price?
+\end{enumerate}
+
+\section{The model}
+
+The stock $X$ has the volatility $f(Y_t, Z_t)$. The fast factor is an ergodic diffusion
+that is sped up, and the slow
+factor is a diffusion that is slowed down (section 3.6 of the book):
+\[
+  dY_t = \frac{1}{\varepsilon}\,\alpha(Y_t)\,dt +
+  \frac{1}{\sqrt{\varepsilon}}\,\beta(Y_t)\,dW^{(1)}_t, \qquad
+  dZ_t = \delta\,c(Z_t)\,dt + \sqrt{\delta}\,g(Z_t)\,dW^{(2)}_t.
+\]
+
+\begin{keyidea}[The central idea: replace a fast process by its average, then correct]
+\textbf{Result (informal, first order).} Under suitable conditions of ergodicity, regularity, and separation of the
+time scales, the price is
+\[
+  P^{\varepsilon,\delta} = P_0 + \sqrt{\varepsilon}\,P_{1,0} + \sqrt{\delta}\,P_{0,1} +
+  R,
+  \qquad R = O(\varepsilon + \delta).
+\]
+The leading price $P_0$ is the Black-Scholes price with the \textbf{effective variance}
+\[
+  \bar\sigma^2(z) = \int f^2(y, z)\,\pi(dy),
+\]
+where $\pi$ is the invariant distribution of the fast factor $Y$. The slow factor $Z$ is
+frozen at its current value.
+
+\smallskip
+\textbf{The idea.} A process that is fast enough can be replaced, at leading order, by its long-run statistical
+average. The correction $\sqrt{\varepsilon}\,P_{1,0}$ recovers what the averaging of $Y$
+removes (mainly the
+correlation of $Y$ with the stock, which gives the skew). The correction
+$\sqrt{\delta}\,P_{0,1}$ recovers what the
+freezing of $Z$ removes. After the parameter reduction, both corrections need only the
+group parameters, and the
+leading volatility becomes $\sigma^\star$ ($\bar\sigma$ plus a correction of order
+$\sqrt\varepsilon$).
+
+\smallskip
+\textbf{What this gives.}
+\begin{itemize}
+  \item \textbf{A low-cost approximation}: Black-Scholes Greeks for a European option, one integral in time for a
+        barrier option, and one 1-dimensional PDE for an Asian or American option,
+        instead of a PDE in 3 dimensions.
+  \item \textbf{A known error}: $O(\varepsilon + \delta)$. Against exact Heston prices, the error of the first-order
+        price falls from 0.347 to 0.086 to 0.022 volatility points when $\kappa$ grows
+        by 4 each time, and the
+        Black-Scholes error falls only by a factor of approximately 2 (section~4 of this
+        report).
+  \item \textbf{Corrections with a meaning}: $V_3$ is the fast skew, and $V_0$, $V_1$ are the level and skew effects of
+        the slow factor.
+  \item \textbf{A systematic way to improve the accuracy}: the next terms of the same expansion (second order, section
+        9.3 of the book).
+\end{itemize}
+
+\smallskip
+\textbf{Limits.} The rate $O(\varepsilon + \delta)$ needs a smooth enough payoff. For a binary payoff the book proves
+only $O(\varepsilon^{2/3}\log|\varepsilon| + \delta)$ (book, section 6.1.2), and for
+American options no proof
+exists (book, section 7.2). The constant in $O(\varepsilon)$ can be large: for the
+average-strike Asian call, the second-order term
+is 2.6 times the first-order term at $\kappa = 80$ (section~6 of this report). The
+second-order terms are not built in this project.
+\end{keyidea}
+The price $P$ of a European option is expanded in $\sqrt{\varepsilon}$ and
+$\sqrt{\delta}$. After the parameter
+reduction of section 4.3, the first-order price is (equation 5.4)
+\[
+  P = P_{BS}(\sigma^\star) + \tau\left(V_0 + V_1 D_1\right)\frac{\partial
+  P_{BS}}{\partial \sigma}
+      + \tau V_3 D_1 D_2 P_{BS}, \qquad D_k = x^k \frac{\partial^k}{\partial x^k},
+\]
+with an error of order $\varepsilon + \delta$. $V_3$ comes from the fast factor and is
+of order $\sqrt{\varepsilon}$.
+$V_0$ and $V_1$ come from the slow factor and are of order $\sqrt{\delta}$. The implied volatility of this price is
+affine in LMMR (equation 5.18):
+\[
+  I = b^\star + \tau b_\delta + (a_\varepsilon + \tau a_\delta)\,\frac{\ln(K/x)}{\tau}.
+\]
+Formulas (5.19)-(5.22) convert between $(b^\star, b_\delta, a_\varepsilon, a_\delta)$
+and the group parameters. The
+book has no dividend. Here the carry $r - q$ replaces $r$, because the Black-Scholes
+$d_1$ contains $r - q$.
+
+\begin{keyidea}[The central idea: a volatility surface with a form from the dynamics]
+A spline or a neural network fits the implied volatility surface with a shape that has
+no financial meaning. The
+multiscale expansion gives the shape instead. With the log-forward moneyness $k =
+\ln(K/F)$, formula (5.18) is
+\[
+  I(k, \tau) \approx a_0 + a_1\tau + \left(\frac{b_0}{\tau} + b_1\right)k,
+  \qquad
+  \frac{\partial I}{\partial k} \approx \frac{b_0}{\tau} + b_1 .
+\]
+The 4 coefficients are those of (5.18): $b_0 = a_\varepsilon$, $b_1 = a_\delta$,
+$a_0 = b^\star + a_\varepsilon(r - q)$, and $a_1 = b_\delta + a_\delta(r - q)$. The carry terms come from
+$\ln(K/x) = k + (r - q)\tau$.
+
+\smallskip
+\textbf{The 2 factors have different effects on the surface.}
+\begin{itemize}
+  \item The \textbf{fast factor} gives the skew $b_0/\tau$. This skew is steep at short maturities and decreases as
+        $1/\tau$. It does not change the term structure of the level.
+  \item The \textbf{slow factor} gives a level that is linear in $\tau$ ($a_1$) and a skew that does not change with
+        $\tau$ ($b_1$).
+\end{itemize}
+On SPY (2025-08-15), $b_0 = -0.079$ and $b_1 = -0.201$. The skew $\partial I/\partial k$
+is therefore $-0.99$ at
+the shortest expiry (1.2 months) and $-0.28$ at 1 year. One factor alone cannot give
+both values.
+
+\smallskip
+\textbf{Calibration is linear regression.} For each expiry, a regression of $I$ on $k$ gives a slope and an intercept.
+A second regression of the slopes and the intercepts on $\tau$ gives the 4 coefficients
+(section 5.2). The fit needs
+no start value and has no local minimum. Formulas (5.21)-(5.22) then give the group
+parameters, and these parameters
+price other contracts (binary, barrier, Asian, and American options) consistently with
+the smile.
+
+\smallskip
+\textbf{Limits.} The formula is affine in $k$, so it cannot show the curvature of the smile. It is valid only for
+$\tau$ much longer than the fast time scale, and it does not prevent static arbitrage in the wings. On SPY it fits to
+2.02 volatility points. SVI (the volatility surface project) fits each expiry to 0.13 to 0.32 points, but its 5 parameters for each expiry
+have no link to the dynamics.
+\end{keyidea}
+
+\section{Time scales in SPY returns}
+
+\subsection{Simulated volatility}
+
+Figures~\ref{fig:fig_3_1_time_scales} to~\ref{fig:fig_3_9_ou_returns} show the processes
+of chapter 3. A larger rate of
+mean reversion $\kappa$ keeps the same distribution of volatility but makes it change
+faster. The returns show this
+only through the size of their fluctuations: with $\kappa = 100$ the size changes many
+times in 0.4 years. The book does
+not print all the parameters of these figures, so the notebook uses stated example
+values.
+
+\qmfigure{fig_3_1_time_scales}{Volatility $e^{Y}$ with mean-reversion times of 125, 45, and 5 days, and a fast and a
+slow factor together (book figure 3.1).}
+\qmfigure{fig_3_4_to_3_7_mean_reverting_processes}{A two-state Markov chain, a jump process, $e^{\text{OU}}$, and a CIR
+process at 3 rates of mean reversion (book figures 3.4 to 3.7).}
+\qmfigure{fig_3_9_ou_returns}{Volatility and 5-minute returns for $\kappa = 1$ and $\kappa = 100$, with leverage
+correlation $\rho = -0.5$ (book figure 3.9).}
+
+\subsection{Two estimators of the time scale}
+
+The data are SPY 5-minute averages of 1-minute prices. The normalized fluctuation $D_n$
+(equation 3.39) uses
+same-day changes only. Under a model with volatility $e^{Y}$ and $Y$ an OU process with
+rate $\kappa$,
+$F_n = \ln|D_n| = Y_n + \ln|\varepsilon_n|$, and
+\[
+  \text{variogram:}\ \ \frac{1}{N}\sum_n (F_{n+j} - F_n)^2 \approx 2\gamma^2 + 2\nu^2\left(1 - e^{-\kappa j \Delta t}\right),
+  \qquad
+  \text{spectrum:}\ \ S(\omega) = c + d\,\frac{\kappa}{\kappa^2 + \omega^2}.
+\]
+The variogram is fitted by least squares on lags up to 5 days. The spectrum is fitted by
+Whittle maximum likelihood:
+each periodogram ordinate is approximately exponential with mean $S(\omega)$. A
+least-squares fit to binned
+periodogram values was tried first. It missed the time scale of simulated data by orders
+of magnitude, because one
+year of data has few ordinates below $\omega = \kappa$.
+
+Table~\ref{tab:time_scale_recovery} checks both estimators on simulated data with a
+known time scale. Both are close at
+0.5 and 1.5 days. At 5 days the spectrum is more precise: its estimates are 3.9 to 7.6 days, against 2.5 to 15.9 days
+for the variogram.
+
+\qmtable{time_scale_recovery}{Estimated time scale (days) on 8 simulated years of 5-minute returns for each true
+time scale. Var.: variogram. Spec.: Whittle spectrum. Median, smallest, and largest
+estimate over the 8 seeds.}
+
+\subsection{Results on SPY}
+
+The SPY 1-minute file has bad prints. On Saturday 2019-02-02 the price is half the true
+level, and in March 2020 single
+prints are 1\% to 6\% away from their neighbours. The data step keeps weekdays only and
+removes prints that differ by
+more than 1\% from the median of their 11 neighbours.
+
+\qmfigure{fig_3_10_variogram}{Variogram of $\ln|D_n|$ for SPY in 2019, with and without the day effect, and the
+exponential fits (book figure 3.10).}
+\qmfigure{fig_3_11_day_effect}{The day effect: root mean square of $D_n$ at each time of day (book figure 3.11).}
+\qmfigure{fig_3_12_spectrum}{Spectrum of $\ln|D_n|$ for SPY in 2019 and the Lorentzian fit (book figure 3.12).}
+\qmtable{time_scales}{Time scale of SPY volatility (days) by year and estimator.}
+
+\begin{itemize}
+  \item The raw variogram oscillates with a period of 1 day (Figure~\ref{fig:fig_3_10_variogram}), and the spectrum
+        has a peak at 1 cycle per day (Figure~\ref{fig:fig_3_12_spectrum}). Both come
+        from the day effect: the
+        volatility is about 1.8 times its mean at the open
+        (Figure~\ref{fig:fig_3_11_day_effect}).
+  \item With the day effect removed, the 2 estimators give 1.20 and 1.65 days in 2019, and 1.79 and 1.41 days in 2021
+        (Table~\ref{tab:time_scales}). The book finds approximately 1.5 days for the S\&P 500 in 1999-2000.
+  \item In 2023 the estimators disagree: 0.50 days (variogram) and 1.76 days (spectrum).
+  \item Without the removal of the day effect, the time scale is shorter, because the daily oscillation adds
+        variation at short lags.
+\end{itemize}
+
+\section{Accuracy against exact Heston prices}
+
+The Heston model is a one-factor case with an exact price. When $\kappa$ is large and
+$\sigma = \nu\sqrt{2\kappa}$, it
+is a fast-scale model with $\bar\sigma^2 = \theta$ and $V_3 =
+\rho\theta\sigma/(2\kappa)$ (equation 10.27). When
+$\kappa = \delta$ and $\sigma = \nu\sqrt{2\delta}$ are small, it is a slow-scale model with $\bar\sigma^2 = v_0$ and
+$V_1 = \rho\sigma\sqrt{v_0}/4$ (equation 10.33).
+
+\qmtable{heston_accuracy}{Largest implied volatility error (volatility points) over the strikes 80 to 120, $T = 1$,
+$x = 100$, $v_0 = \theta = 0.04$, $\rho = -0.5$, $r = 0.02$.}
+
+\begin{itemize}
+  \item When $\kappa$ increases by a factor of 4, the first-order error falls by a factor of 4.0 (0.347, 0.086, 0.022
+        points), and the Black-Scholes error falls by approximately 2
+        (Table~\ref{tab:heston_accuracy}). These are the
+        orders $\varepsilon$ and $\sqrt{\varepsilon}$ of the theory.
+  \item In the slow regime, the first-order error also falls by approximately 4 when $\delta$ falls by 4.
+  \item The affine formula cannot show the turn of the smile at short maturities
+        (Figure~\ref{fig:fig_10_1_fast_heston}), as the book also shows in its figure 10.1.
+\end{itemize}
+
+\qmfigure{fig_10_1_fast_heston}{Fast mean-reverting Heston ($\kappa = 10$): exact implied volatility and the affine
+LMMR formula (book figure 10.1).}
+
+\section{Calibration to the SPY surface}
+
+\subsection{Data and method}
+
+The surface uses SPY options on 2025-08-15 for 7 expiries from 1.2 to 16.1 months. The
+discount rate is the GSW
+Treasury zero rate, and the forward comes from put-call parity (the volatility surface
+project). Only out-of-the-money quotes are used, and
+each expiry keeps at most 20 quotes, spread evenly in log-moneyness: 140 quotes.
+
+The calibration is linear least squares, so it needs no start value and has no local
+minimum (section 5.2, and the
+box in section 2). The book
+compares 3 formulas:
+\begin{itemize}
+  \item \textbf{Fast factor only}: $I = b^\star + a_\varepsilon\,\text{LMMR}$, one regression on all quotes.
+  \item \textbf{Slow factor only}: $I = b^\star + b_\delta\tau + a_\delta \ln(K/x)$, one regression on all quotes.
+  \item \textbf{Fast and slow}, in 2 steps: for each expiry, regress $I$ on LMMR to get the slope $a_i$ and the
+        intercept $b_i$ (5.24). Then regress $a_i$ and $b_i$ on $\tau_i$ (5.25).
+\end{itemize}
+
+\qmfigure{fig_5_1_model_surface}{The surface of formula (5.18) with the parameters of book figure 5.1. At each
+maturity it is affine in $\ln(K/x)$.}
+\qmfigure{fig_5_3_5_4_one_factor_fits}{The one-factor fits: implied volatility against LMMR with the fast-only line
+(book figure 5.3), and $\tau$-adjusted implied volatility against $\ln(K/x)$ with the slow-only line (book figure 5.4).}
+\qmfigure{fig_5_5_term_structure_fit}{The second step of the two-step fit: the slopes $a_i$ and intercepts $b_i$ of
+each expiry, and the lines in $\tau$ (book figure 5.5).}
+\qmfigure{fig_5_6_calibrated_fit}{SPY implied volatilities and the two-factor fit for each expiry (book figure 5.6).}
+\qmtable{skew_fits}{Fit error and coefficients of the 3 formulas.}
+
+\subsection{Results}
+
+\begin{itemize}
+  \item The fast-only fit has an error of 4.46 volatility points, the slow-only fit 2.84, and the two-factor fit 2.02
+        (Table~\ref{tab:skew_fits}). The order is the same as for the S\&P 500 in section 5.3 of the book. One time
+        scale cannot fit the skew at all maturities.
+  \item The fitted fast slope is $a_\varepsilon = -0.079$. The book's example surface uses $-0.0791$.
+  \item The largest misfit is at the shortest expiry, and the formula cannot follow the call wing, where the SPY smile
+        turns up (Figure~\ref{fig:fig_5_6_calibrated_fit}). The book makes the same
+        observation and uses a second-order
+        formula for it (section 5.5).
+\end{itemize}
+
+\qmtable{group_parameters}{Group parameters from the calibration formulas (5.21)-(5.22).}
+
+\subsection{The limit of the first-order price}
+
+The first-order price is linear in the Vega. Table~\ref{tab:price_formula_bands}
+compares the implied volatility of
+this price with formula (5.18), at the same group parameters. Near the money they agree:
+the median difference is
+0.01 points, and the largest is 0.43 points. Further out, the difference grows to 18 points, and for 20 quotes the
+corrected price is below the intrinsic value or negative, so it has no implied
+volatility. The calibration and the
+quotes must therefore use formula (5.18), as in chapter 5 of the book.
+
+\qmtable{price_formula_bands}{Implied volatility of the first-order price against formula (5.18), in volatility
+points, by distance from the money $|\ln(K/x)|/\sqrt{\tau}$. No IV: quotes where the
+corrected price has no implied
+volatility. Diff.: $|I_{\text{price}} - I_{\text{formula}}|$. Formula RMSE: error of
+formula (5.18) against the
+market.}
+
+\subsection{Stability}
+
+\qmfigure{fig_5_8_parameter_stability}{The 4 coefficients of the two-factor fit on each Friday from 2025-06-27 to
+2025-08-22 (book figure 5.8).}
+\qmtable{weekly_fits}{The two-factor fit on each Friday. RMSE in volatility points. 2025-07-04 is a holiday.}
+
+\begin{itemize}
+  \item Over 8 weeks, $a_\varepsilon$ stays between $-0.110$ and $-0.077$, and $a_\delta$ between $-0.20$ and $-0.16$
+        (Table~\ref{tab:weekly_fits}). $b^\star$ and $b_\delta$ move in opposite directions.
+  \item The fit error grows from 1.21 to 2.17 points over the window.
+  \item Over 2018-2025, with expiries of 14 to 45 days only, $a_\varepsilon$ stays between $-0.045$ and $-0.004$
+        (Figure~\ref{fig:fig_5_9_skew_slope_history}). The SPY files hold each expiry for its last 60 days only, so a
+        long history has short expiries only. For 24 of the 90 months the files have no
+        quotes for the selected
+        expiries.
+\end{itemize}
+
+\qmfigure{fig_5_9_skew_slope_history}{The fast skew slope $a_\varepsilon$ in the middle of each month, from 3 expiries
+of 14 to 45 days (book figure 5.9).}
+
+\section{Exotic and American options}
+
+The group parameters from the European smile also price other contracts (chapters 6 and
+7 of the book). For any
+contract, the correction $P_1$ solves the pricing equation of the contract with a source
+and a zero terminal value:
+\[
+  \mathcal{L}P_1 = -\mathcal{H}P_0, \qquad
+  \mathcal{H} = 2V_0\frac{\partial}{\partial\sigma} + 2V_1 D_1\frac{\partial}{\partial\sigma} + V_3 D_1D_2 .
+\]
+For a European payoff the solution is the closed form (5.4). Substituting (5.4) into the
+equation gives exactly this
+$\mathcal{H}$, which confirms the factors of 2. The contracts differ only in $\mathcal{L}$ and the boundary:
+\begin{itemize}
+  \item \textbf{Binary call} (section 6.1): closed form. It equals $-\partial/\partial K$ of the first-order call price
+        to $10^{-7}$.
+  \item \textbf{Down-and-out call} (section 6.2): $P_1 = 0$ at the barrier. Two methods give $P_1$. The first is a
+        Crank-Nicolson solution of the source problem in $\ln x$. The second is the
+        decomposition of the book,
+        $P_1 = P^{(A)} + P^{(C)} + P^{(D)}$ (6.15). $P^{(A)} = \tau\mathcal{H}P_0$ and
+        $P^{(C)} = -\tfrac12\tau^2\sigma^\star(2V_0D_2 + 2V_1D_1D_2)P_0$ use the closed-form barrier price.
+        $P^{(D)}$ solves the Black-Scholes equation with the value $-(P^{(A)} + P^{(C)})$ at the barrier, by the
+        first-passage integral (6.13)-(6.14). For the $V_0$ and $V_1$ terms the 2
+        methods agree to $10^{-6}$. For the
+        $V_3$ term near the barrier, the grid has an error of first order in the grid step (0.6\% with 801 points at
+        $B = 95$), because its third derivative is one-sided at the barrier. The decomposition agrees with the
+        Richardson extrapolation of the grid to $10^{-4}$ (relative).
+  \item \textbf{Average-strike Asian call} (section 6.3): payoff $(X_T - I_T/T)^+$ with $I_t = \int_0^t X_s\,ds$. With
+        $P = x\,u(t, I/x)$ the equation has one space variable. The book shows only the fast correction; the slow
+        terms use the same $\mathcal{H}$.
+  \item \textbf{American put} (chapter 7): $P_0$ is the Black-Scholes American put at $\sigma^\star$, and $P_1 = 0$ on
+        its exercise boundary and in the exercise region (equations 7.17-7.18).
+\end{itemize}
+The derivative $\partial/\partial\sigma$ is a central difference of 3 leading solutions.
+The first 4 time steps are
+implicit Euler half steps, so the jump or kink of the payoff does not cause
+oscillations.
+
+\textbf{Check against fast Heston.} Black-Scholes paths at $\sigma^\star$ use the same stock shocks as the Heston
+paths. The mean difference of the payoffs then estimates Heston minus Black-Scholes with
+a small variance, and $P_1$
+must predict it up to an error of order $1/\kappa$ (Table~\ref{tab:exotic_corrections}).
+
+\qmtable{exotic_corrections}{First-order prices against Monte Carlo under fast Heston, $x = 100$, $K = 110$,
+$B = 90$, $T = 0.5$, $r = 0.02$, 100{,}000 paths with common shocks. Heston $-$ BS: the mean payoff difference. The barrier $P_1$ comes from the decomposition (6.15).}
+
+\begin{itemize}
+  \item For the European, binary, and barrier calls, $P_1$ halves when $\kappa$ grows by 4 (order $\sqrt\varepsilon$),
+        and at $\kappa = 80$ it agrees with the Monte Carlo difference within 0.5
+        (European), 2.0 (binary), and 1.1
+        (barrier) standard errors.
+  \item For the average-strike call, $P_1$ and the Monte Carlo difference have opposite signs at $\kappa = 20$ and
+        $80$. The cause is a large term of order $\varepsilon$, not an error in $P_1$. With 400{,}000 paths at
+        $\kappa = 20$, 80, and 320, a fit $a/\sqrt\kappa + b/\kappa$ to the differences gives
+        $a = 0.069 \pm 0.058$, against $P_1\sqrt\kappa = 0.089$ from the grid, and $b = -1.8$. At $\kappa = 80$ the
+        second-order term is 2.6 times the first-order term. The first-order Asian price
+        is therefore of little use
+        at realistic rates of mean reversion.
+  \item For the American put, the tests use QuantLib finite-difference Heston prices (accurate to $3\times10^{-4}$ on
+        European puts). Through $\kappa = 80$ and 320, the fitted $\sqrt\varepsilon$
+        coefficient is 1.12, against
+        $P_1\sqrt\kappa = 1.18$.
+\end{itemize}
+
+\qmfigure{american_put_correction}{Left: the European and American leading prices. Right: the corrections. The
+American correction is 0 in the exercise region (spot below approximately 80), where the
+European correction is
+negative. At spot 100 the American correction is 0.132 and the European correction is
+0.033.}
+
+\section{Short-rate models}
+
+\subsection{Vasicek}
+
+Under Vasicek, $dr = a(\bar r - r)\,dt + \sigma\,dW$, the bond price is
+$A(\tau)e^{-B(\tau) r}$. The book derives it
+in 2 ways: from the pricing PDE, and from the Gaussian distribution of $\int r\,ds$. The
+long yield is
+$\bar r - \sigma^2/(2a^2)$, so a higher volatility lowers the long yields (Figure~\ref{fig:fig_12_1_to_12_3_vasicek}).
+
+\qmfigure{fig_12_1_to_12_3_vasicek}{Vasicek bond prices, yields, and forward rates for $\bar r = 0.06$, $a = 0.3$,
+$\sigma = 0.05$ (solid) and $0.10$ (dashed) (book figures 12.1 to 12.3).}
+
+With multiscale volatility, the bond price is $(1 + D(\tau))\,A^\star(\tau)e^{-B(\tau)
+r}$, where $A^\star$ uses the
+reduced parameters $\tilde\sigma^\star$, $\tilde r^\star$ and (equation 12.68)
+\[
+  \frac{dD}{d\tau} = -\left(\tau V_0 + \tau B(\tau) V_1 - B(\tau)^3 V_3\right), \qquad D(0) = 0.
+\]
+The expansion is valid only when $|D|$ is small. A free fit to the GSW zero curve uses
+$D$ as a free curve shape and
+gives $|D| > 1$. The fit here therefore limits $|D|$ to 0.05 and starts from the Vasicek
+fit, so it cannot be worse.
+
+\qmfigure{multiscale_vasicek_curve_fit}{Error of the Vasicek and multiscale Vasicek fits to the GSW zero curve.}
+\qmtable{multiscale_vasicek_fit}{Fit error (basis points) and the largest correction $|D|$.}
+
+Within the limit, the correction lowers the error from 11.8 to 7.8 basis points on
+2024-05-02, and from 21.3 to 13.6
+on 2025-08-15 (Table~\ref{tab:multiscale_vasicek_fit}). In both fits $|D|$ reaches the
+limit, so the curve asks for a
+larger correction than the expansion supports.
+
+\subsection{Quadratic and CIR models}
+
+In the quadratic model $r = X^2$ with $X$ an OU process, and in the CIR model, the
+corrections are polynomials in the
+current state times the leading-order price: $(xD_1 + x^3D_3)P_0$ (section 12.3) and
+$(D_0 + D_1x + D_2x^2)P_0$
+(equation 12.98). The factors solve linear ODEs in $\tau$. The ODEs here come from the source terms of the
+pricing equations, and a finite difference solution of those equations confirms them.
+
+\qmfigure{fig_12_4_quadratic_factors}{Correction factors of the quadratic model, $\kappa = V_1 = V_3 = 1$,
+$\bar\sigma = 0.25$ (book figure 12.4).}
+\qmfigure{fig_12_5_cir_factors}{Correction factors of the CIR model, $\bar\sigma = 0.2$, $\kappa = 1$,
+$r^\star = 0.05$, $V_1 = V_3 = 0.1$ (book figure 12.5).}
+\qmtable{book_factor_comparison}{The factors at the right end of the book figures, read from the book and computed
+here.}
+
+Only part of figures 12.4 and 12.5 agrees with the book
+(Table~\ref{tab:book_factor_comparison}):
+\begin{itemize}
+  \item The slow $D_3$ of the quadratic model agrees: $-0.034$.
+  \item The fast $D_3$ is $-0.287$ here and $-0.135$ in the book. Equation (12.86) as the book prints it gives
+        $-0.287$ with the caption parameters. Thus the book figure and the book equation do not agree.
+  \item The CIR $D_1$ is close ($-0.082$ and $-0.087$). The book prints its ODE without a term in $\partial
+        B/\partial\sigma$, which the derivative of $A e^{-Bx}$ contains. Without that
+        term the ODE gives $-0.100$.
+  \item The CIR $D_0$ and $D_2$ do not agree ($-0.037$ and $-0.009$ here, $-0.18$ and $-0.063$ in the book).
+\end{itemize}
+
+\subsection{Options on bonds}
+
+A call on a zero-coupon bond, with expiry $T$ and bond maturity $T_0$, has 2 methods in
+the book. The
+\textbf{pricing PDE} (12.100) solves the Vasicek equation back from $T$, with the terminal value
+$h(P(T, r; T_0))$; here it is solved by Crank-Nicolson. The \textbf{forward measure} (12.104) uses the bond maturing at
+$T$ as the unit of account. Under it, $r_T$ is Gaussian with mean $r_0e^{-aT} + \bar r(1 - e^{-aT}) -
+\sigma^2B(T)^2/2$ and variance $\sigma^2B(2T)/2$, which gives a closed form (12.108). A Monte Carlo of the exact joint
+distribution of $r_T$ and $\int_0^T r\,ds$ is a third check.
+
+\qmtable{bond_option_methods}{Options with expiry 1 year on a 5-year zero-coupon bond, Vasicek $a = 0.3$,
+$\bar r = 0.06$, $\sigma = 0.05$, $r_0 = 0.04$. Monte Carlo with 400{,}000 paths.}
+
+The PDE agrees with the closed form to $2\times10^{-6}$, and the Monte Carlo to 1.6
+standard errors or less
+(Table~\ref{tab:bond_option_methods}). The tests also check the closed form against QuantLib to $10^{-10}$. The
+stochastic volatility correction to the bond option (12.110) is not computed: the book
+omits the ODEs of its source
+terms, and it needs 4 slow parameters that the yield curve cannot identify.
+
+\section{What the results mean}
+
+A volatility model supports option marking, hedge ratios, scenario generation, and
+explanations of changes in skew. The fast and slow factors provide a lower-cost
+description of how the surface changes across maturities.
+
+After the intraday day effect is removed, the estimated SPY volatility time scale is
+about 1.2 to 1.8 trading days. The two-step fast-and-slow calibration has 2.02
+volatility points of error, compared with 4.46 for the fast-only fit and 2.84 for the
+slow-only fit. The result supports two volatility horizons in the calibration.
+
+The first-order price is most reliable near the money because its correction is linear
+in Vega. The implied-volatility formula is more suitable for wing analysis than the
+first-order price correction. The approximation can support fast calibration and
+sensitivity analysis, but it is not a universal replacement for full
+stochastic-volatility pricing.
+
+\paragraph{What I would check next} How does the first-order approximation compare with full model prices near a barrier or far from the
+money?
+
+\section{Conclusions}
+
+\begin{enumerate}
+  \item \textbf{SPY volatility has a fast factor.} With the day effect removed, its time scale is 1.2 to 1.8 days in
+        2019 and 2021 by 2 estimators, close to the 1.5 days that the book finds for the S\&P 500. On simulated data,
+        the Whittle spectrum is more precise than the variogram at long time scales.
+  \item \textbf{Averaging plus correction works, with a known error.} The fast factor is replaced by its average
+        and the corrections restore the rest. Against exact Heston prices, the error is
+        of order
+        $\varepsilon + \delta$ in both regimes, while the Black-Scholes error is of order
+        $\sqrt\varepsilon + \sqrt\delta$.
+  \item \textbf{The surface has a form from the dynamics.} The fast factor gives a skew that decreases as $1/\tau$,
+        and the slow factor gives a level linear in $\tau$ and a constant skew. 2 linear
+        regressions calibrate it,
+        with no start value and no local minimum.
+  \item \textbf{Two time scales fit SPY better than one.} The two-factor formula fits the surface to 2.02 volatility
+        points, against 4.46 (fast only) and 2.84 (slow only). The fast skew slope is
+        stable over 8 weeks.
+  \item \textbf{Use the implied volatility formula, not the first-order price, in the wings.} The price is linear in
+        the Vega and fails more than approximately 0.2 standard deviations from the
+        money.
+  \item \textbf{Short-rate models.} The correction improves the Vasicek fit to the Treasury curve, but the curve asks
+        for a correction larger than the expansion supports. The quadratic and CIR
+        factors follow from their ODEs;
+        part of the book figures 12.4 and 12.5 does not agree with the book equations.
+  \item \textbf{Bond options.} The PDE, the forward measure, and Monte Carlo give the same price.
+  \item \textbf{Exotic and American options.} The same 4 group parameters correct binary, barrier, and American
+        prices to the predicted order. For the barrier, the decomposition (6.15) of the
+        book and a Crank-Nicolson grid
+        agree; near the barrier the grid needs Richardson extrapolation for the $V_3$
+        term. For the average-strike
+        Asian call the second-order term dominates.
+\end{enumerate}
+
+\textbf{Limits.} The option surface uses one date and an 8-week window. The SPY data have long histories only for short
+expiries. The simulated paths of chapter 3 use example parameters. The chapters on
+hedging, second-order corrections,
+and credit are not in this report.
+
+\end{document}

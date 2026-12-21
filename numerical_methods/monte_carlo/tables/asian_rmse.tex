@@ -1,0 +1,12 @@
+\begin{tabular}{lrrr}
+\toprule
+Method & RMSE, 16,384 paths & Variance reduction factor & Fitted rate \\
+\midrule
+Plain & 0.057 & 1.00 & 0.49 \\
+Antithetic & 0.046 & 1.56 & 0.49 \\
+Control variate & 1.6e-03 & 1,302 & 0.52 \\
+Sobol & 6.5e-03 & 76.36 & 0.67 \\
+Sobol + bridge & 1.1e-03 & 2,501 & 0.80 \\
+Sobol + bridge + CV & 2.7e-04 & 43,071 & 0.62 \\
+\bottomrule
+\end{tabular}

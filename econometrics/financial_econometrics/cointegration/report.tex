@@ -1,0 +1,177 @@
+\documentclass[11pt]{article}
+\usepackage{../../../qmreport}
+
+\qmsubject{Econometrics}
+\qmtitle{Cointegration and Statistical Arbitrage}
+\qmsubtitle{How do I turn a cointegration test into a pairs trade I can evaluate without looking ahead?}
+
+\begin{document}
+\qmmaketitle
+
+\begin{keyresult}[What I built]
+I screened ETF pairs with Engle-Granger tests and used the Johansen test on a basket of three
+Treasury ETFs. For the pairs backtest, I selected pairs using past data and estimated hedge ratios
+with ordinary least squares or a Kalman filter. I then changed only the selection timing to expose
+look-ahead bias. The base rule had a Sharpe ratio of $-0.34$ with historical selection and 1.65
+when selection used future data.
+\end{keyresult}
+
+\section{The problem}
+
+Two prices can each wander like a random walk but stay close to each other: a linear
+combination of them is
+stationary, and the prices are \textbf{cointegrated}. A statistical arbitrage trade
+sells the dear side and buys the
+cheap side when the spread is far from its mean, and waits for it to come back. This
+report asks if the spread is
+really stationary, if the relation lasts into the trading period, and if the best rule
+is really good or only the best
+of many by luck.
+
+\section{Data}
+
+Weekly (Friday) closes, adjusted for dividends, of 21 ETFs from 2007-04 to 2026-11
+(1,023 weeks): US equity (SPY,
+QQQ, IWM, and 9 sector funds), international equity (EFA, EEM), bonds (SHY, IEF, TLT,
+TIP, LQD, HYG), and gold (GLD).
+All tests use log prices. The tests check the ADF, Engle-Granger, Johansen, and VECM
+results against
+\texttt{statsmodels}.
+
+\section{Pairs over the full sample}
+
+\qmtable{pairs_full}{The 8 pairs with the most negative Engle-Granger statistic over the full sample (5\% critical
+value $-3.34$). Half-life of the residual spread from an Ornstein-Uhlenbeck fit.}
+
+\begin{itemize}
+  \item \textbf{51 of 210 pairs reject ``no cointegration'' at 5\%}, against 10.5 if no pair were cointegrated. This
+        does not prove 51 real relations: the tests share a few common trends, so their
+        errors are not independent (a
+        likely reason, not tested here).
+  \item \textbf{Several pairs make no economic sense.} The second-best pair is SHY (short Treasuries) against XLF
+        (banks), with a beta of 0.10. The spreads revert slowly, with half-lives of 17 to 50 weeks.
+\end{itemize}
+
+\section{A basket: SHY, IEF, and TLT}
+
+Treasury ETFs of 3 maturities depend on the same yield curve. The Johansen test
+(constant, 1 lagged difference) gives
+the rank, and the VECM $\Delta X_t = \alpha\beta^\top X_{t-1} + c + \Gamma\Delta X_{t-1}
++ e_t$ gives the cointegrating
+vector $\beta$ and the speed of adjustment $\alpha$.
+
+\qmtable{basket}{Johansen trace statistics (95\% critical values 29.80 for $r = 0$ and 15.49 for $r = 1$), the
+cointegrating vector (SHY weight 1), and the half-life and ADF statistic of its spread
+(ADF 5\% critical value
+$-2.86$).}
+
+\begin{itemize}
+  \item \textbf{The rank is 1 in all 3 samples}, although the first-half statistic for $r = 1$ (15.43) is very close to
+        the critical value.
+  \item \textbf{The vector is not stable.} The IEF weight is $-0.88$ on the full sample, $+0.28$ on 2007--2016, and
+        $-1.09$ on 2017--2026. The spread from the 2007--2016 vector trends away after 2016.
+  \item \textbf{Only the first-half spread passes an ADF test} ($-5.22$). The other spreads give $-1.59$ and $-1.68$. A
+        spread with an estimated vector needs an even lower critical value, so these are
+        not shown to be stationary.
+  \item \textbf{The VECM adjusts very slowly}: $\alpha = (0.012, 0.026, 0.015)$ and $\beta^\top\alpha = -0.0057$, so the
+        spread closes about 0.6\% of a gap per week.
+\end{itemize}
+
+\qmfigure{basket}{The SHY-IEF-TLT spread, standardized, from the vectors of the full sample and of each half.}
+
+\section{Pairs trading out of sample}
+
+Every 26 weeks, the backtest runs Engle-Granger on all 210 pairs over a
+\textbf{formation window} (52, 104, or 156
+weeks) and keeps the 5 pairs with the most negative statistic that reject at 5\%. It
+trades each pair for the next 26
+weeks: short the spread when $z > $ entry, long when $z < -$entry, close when $|z| <$
+exit or $z$ crosses 0. Each pair
+has 1/5 of the capital, and each unit of traded weight costs 5 basis points.
+\begin{itemize}
+  \item \textbf{OLS hedge}: the formation beta, and $z = (s - \mu)/\sigma_{eq}$ from an Ornstein-Uhlenbeck fit.
+  \item \textbf{Kalman hedge}: intercept and beta follow a random walk; $z$ is the standardized one-step prediction
+        error. The noise ratio comes from maximum likelihood on the formation window.
+\end{itemize}
+The grid has 3 entry levels (1.5, 2, 2.5), 2 exit levels (0, 0.5), 3 formation windows,
+and 2 hedges: 36 rules. All
+trade the same 858 weeks. The \textbf{base rule} is OLS, 104 weeks, entry 2, exit 0.
+
+\qmtable{strategies}{Net performance: the base rule and its Kalman form, the 3 best and the worst of the 36 rules, and
+the base rule with look-ahead. Returns count idle capital at 0.}
+
+\begin{itemize}
+  \item \textbf{No rule makes money.} The Sharpe ratios are $-0.61$ to $0.07$ (median $-0.34$); 2 rules have a
+        positive mean. The base rule loses 0.86\% per year. Its costs are only 0.17\%
+        per year.
+  \item \textbf{The Kalman hedge loses less} (mean Sharpe $-0.19$ against $-0.42$ for OLS). In the example below, the
+        OLS spread of XLP against XLU moves to $z = 6$ in 2020 and does not come back,
+        while the Kalman beta moves
+        between 0.55 and 0.61 and its prediction error returns to 0.
+  \item \textbf{With look-ahead}, the base rule earns 2.18\% per year with a Sharpe ratio of 1.65. In that wrong
+        backtest, the pair selection sees the prices that it then trades.
+\end{itemize}
+
+\qmfigure{pair_example}{One pair in one trading window (2020-03 to 2020-09): the 2 z-scores with the entry levels
+$\pm 2$, and the 2 hedge ratios.}
+\qmfigure{cumulative}{Cumulative net return of the 36 rules (grey), the base rule, the best rule, and the base rule
+with look-ahead.}
+
+\section{Data snooping and persistence}
+
+The table reports a one-sided, one-sample t-test of the selected rule's weekly returns
+against zero. The rule is
+selected from the same 858-week test period. The test assumes independent returns, and
+the p-value does not account
+for the rule search. Treat it as a basic, optimistic check. The walk-forward results do
+not support trading.
+
+\qmtable{snooping}{p-values for ``no positive mean return''. The best rule is Kalman, 104 weeks, entry 2.5, exit 0.}
+
+\begin{itemize}
+  \item \textbf{The selected best rule has no positive mean return evidence} ($p = 0.383$). This basic t-test ignores
+        the search over 36 rules, so it does not establish that every rule fails.
+  \item \textbf{The selected relations do not last.} Of the 136 pairs that the base rule selected, only 10.3\% reject
+        ``no cointegration'' again in the next 104 weeks, close to the 5\% that the test rejects by chance.
+  \item \textbf{The formation spreads look too fast}: their median half-life is 2.3 weeks (quartiles 1.9 to 3.1),
+        against 17 to 50 weeks for the full-sample pairs. The most negative statistic
+        picks the spreads that reverted
+        fastest by chance.
+\end{itemize}
+
+\section{What the results mean}
+
+A statistical-arbitrage desk needs a relationship that survives selection, the holding
+period, costs, and multiple-testing correction. A significant result in one formation
+sample is not enough to approve a trade.
+
+Fifty-one of 210 pairs reject no cointegration in the full sample, but only 10.3\% of
+selected pairs pass again in the next period. Look-ahead bias changes the base-rule
+Sharpe ratio from $-0.34$ to 1.65. None of the 36 rules beats no trading out of sample.
+
+The Kalman hedge loses less than the fixed OLS hedge because it follows a changing
+relationship. It does not create a profitable strategy by itself. The Johansen rank can
+remain stable while the cointegrating vector changes, so a stable rank does not
+guarantee a stable hedge.
+
+\paragraph{What I would check next} How does the best rule compare with holding cash in a fresh test period after short-sale and
+financing costs?
+
+\section{Conclusions}
+
+\begin{enumerate}
+  \item A cointegration test on one sample is easy to pass, and the result rarely lasts: 10\% of the selected pairs
+        pass again.
+  \item Look-ahead bias is large: it turns a Sharpe ratio of $-0.34$ into 1.65.
+  \item Out of sample, the selected-rule t-test finds no positive mean return, but it ignores the search over 36 rules.
+        The costs are not the reason for the weak returns.
+  \item A Kalman hedge ratio loses less than a fixed OLS hedge, because it follows a relation that changes.
+  \item A stable Johansen rank does not mean a stable vector.
+\end{enumerate}
+
+\textbf{Limits.} Weekly data and one universe of broad ETFs, not close substitutes. No short-sale costs, and idle
+capital earns 0 instead of the T-bill rate. One pair-selection rule. Threshold VECM,
+optimal stopping, and HJB
+position sizing (plan extensions) are not built.
+
+\end{document}

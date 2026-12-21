@@ -1,0 +1,291 @@
+\documentclass[11pt]{article}
+\usepackage{../../qmreport}
+
+\qmsubject{Term structure}
+\qmtitle{Nelson-Siegel Curves and Yield Forecasting}
+\qmsubtitle{How do I turn a fitted Treasury yield curve into a forecast at each maturity?}
+
+\begin{document}
+\qmmaketitle
+
+\begin{keyresult}[What I built]
+I fit Nelson-Siegel curves to month-end Treasury yields and tracked their level, slope, and
+curvature. I forecast each factor separately with an AR(1) model, then forecast all three together
+with a VAR(1). I also estimated the curve and factor dynamics jointly with a Kalman filter. I
+converted each factor forecast back into yields. Across the 2005--2024 test period, none of the
+models significantly improved on carrying the latest yields forward.
+\end{keyresult}
+
+\section{The problem}
+
+A yield curve has many points, but a formula with only 3 numbers can describe it well.
+The \textbf{Nelson-Siegel} formula uses a level, a slope, and a curvature number (the
+factors).
+If 3 numbers describe the curve, then forecasting the curve is the same as forecasting 3
+numbers.
+Diebold and Li (2006) used this idea and reported better forecasts than a ``no change''
+forecast on data from 1985 to 2000.
+
+This report asks 3 questions:
+\begin{enumerate}
+  \item How well do the Nelson-Siegel (3 factors) and Svensson (4 factors) formulas fit the Treasury curve?
+  \item Do Nelson-Siegel forecasts beat the random walk out of sample, from 2005 to 2024?
+  \item When do the models win or lose, and why?
+\end{enumerate}
+
+\section{The data}
+
+The models need zero yields. The Treasury publishes par yields, so the project builds a
+monotone convex curve
+(the curve construction project) at each month-end and reads the zero yields at 9 maturities from 3 months to 20 years.
+The sample is 1994--2024 (372 month-ends), because the 20Y quote starts in October 1993.
+
+\qmfigure{zero_yields}{Treasury zero yields at month-end. The shaded band is the zero-rate period, 2009--2015.}
+
+In 2009--2015 the Federal Reserve held the short rate at zero. In 2022--2023 the short
+rate rose by more than
+5 percentage points. Both periods are hard for any forecast model.
+
+\section{The Nelson-Siegel formula}
+
+The formula gives the yield at maturity $\tau$ as
+\[
+  y(\tau) = \beta_1 + \beta_2 \frac{1 - e^{-\lambda\tau}}{\lambda\tau}
+          + \beta_3 \left(\frac{1 - e^{-\lambda\tau}}{\lambda\tau} - e^{-\lambda\tau}\right).
+\]
+The 3 shapes that multiply the factors are the \textbf{loadings}. Diebold and Li fix
+$\lambda$ so that the curvature
+loading is largest at 30 months. With $\lambda$ fixed, the 3 factors on each date come
+from a simple regression.
+
+\qmfigure{ns_loadings}{The Nelson-Siegel loadings. The level loading is the same at every maturity, the slope loading
+falls from 1 to 0, and the curvature loading has a hump.}
+
+\qmfigure{factors}{The 3 factors over time, with a simple combination of yields for each one.}
+
+The slope factor follows the difference between the 3M and 10Y yields (correlation
+0.99), and the curvature factor
+follows the 2Y yield against the 2 ends (0.98). The level factor follows the average
+yield less closely (0.78),
+because it is the yield at a very long maturity: it stays high when short yields fall to
+zero.
+So the 3 factors have a clear meaning.
+
+\section{How well do the formulas fit?}
+
+The \textbf{Svensson} formula adds a fourth factor, a second curvature shape, and
+estimates both decay rates on each date.
+
+\qmfigure{fit_error}{The fit error on each month-end, over the 9 maturities.}
+
+\qmtable{fit_quality}{The fit error of each formula over the 372 month-ends.}
+
+Svensson fits about 6 times better than Nelson-Siegel. The fourth factor lets the curve
+bend twice, which helps at the
+long end: Nelson-Siegel with a fixed $\lambda$ has its largest error at 20Y (18\,bp on
+average).
+For forecasting, Diebold and Li still use Nelson-Siegel, because fewer factors give a
+more stable model.
+
+\section{Three forecast models}
+
+All 3 models forecast the Nelson-Siegel factors and then convert them to yields.
+
+\begin{table}[H]
+\caption{The forecast models.}
+\centering\small
+\begin{tabular}{>{\raggedright}p{2.6cm}>{\raggedright}p{6.2cm}>{\raggedright\arraybackslash}p{6.2cm}}
+\toprule
+Model & Factor forecast & Estimation \\
+\midrule
+NS + AR(1) & Each factor depends only on its own past value. & Two steps: factors by
+regression, then the forecast regression. \\
+NS + VAR(1) & Each factor depends on the past values of all 3 factors. & Two steps, as
+above. \\
+State-space NS & Same as VAR(1), and $\lambda$ is also estimated. & One step: maximum
+likelihood with the Kalman filter. \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The state-space model treats the factors as hidden and the yields as noisy measurements
+of them.
+It estimates all parameters together, so the errors of the first step do not pass into
+the second step.
+On the full sample the estimated $\lambda$ is 0.52 per year, so the curvature loading
+peaks at 41 months, not 30.
+
+\qmtable{state_space_factors}{The state-space estimates on the full sample. The persistence is the share of today's
+distance from the long-run mean that remains after one month.}
+
+The level factor has a persistence of 0.978, so it is close to a random walk.
+The models assume that every factor returns to its long-run mean.
+This assumption is the main difference between the models and the random walk.
+
+\section{The forecast test}
+
+At each month-end from December 2004, each model is estimated with only the data up to
+that date.
+It then forecasts the curve 1, 6, and 12 months ahead. The two-step models are estimated
+again every month,
+and the state-space model every 12 months. There are 240 forecast dates.
+
+\qmfigure{relative_rmse}{The RMSE of each model divided by the random walk RMSE, by maturity.
+A value below 1 means that the model beats the random walk.}
+
+\qmtable{rmse_h1}{RMSE in bp at the 1-month horizon.}
+
+\qmtable{rmse_h12}{RMSE in bp at the 12-month horizon.}
+
+\begin{itemize}
+  \item At the 1-month horizon no model is clearly better than the random walk (the best ratio is 0.97, at 6M).
+        The change in yields over one month is mostly noise.
+  \item At 6 and 12 months the state-space model beats the random walk at the short end (3M to 1Y), for example
+        130.5\,bp against 143.6\,bp at 3M and 12 months. It does not beat the random walk at the long end.
+  \item The two-step AR(1) model is worse than the random walk at every maturity and horizon.
+  \item All models are poor at 20Y, where the Nelson-Siegel formula has its largest fit error.
+\end{itemize}
+
+\section{Are the differences real?}
+
+A model can beat the random walk by chance. The \textbf{Diebold-Mariano test} checks
+whether the difference in squared
+errors is larger than the noise. A negative statistic means that the model is more
+accurate. A value below $-1.96$ or
+above 1.96 is significant at the 5\% level. The test accounts for the overlap of
+12-month forecasts made one month apart.
+
+\qmtable{diebold_mariano_h12}{Diebold-Mariano statistics against the random walk at the 12-month horizon.}
+
+\begin{keyresult}
+No model is significantly better than the random walk at any maturity. The state-space
+model is the closest
+($-0.92$ at 3M). The two-step models are significantly worse at some maturities: VAR(1) at 2Y, 5Y, and 20Y, and
+AR(1) at 20Y. The good results of Diebold and Li on 1985--2000 data do not hold in a
+sample with the zero-rate period.
+\end{keyresult}
+
+\section{When do the models win or lose?}
+
+The tables split the 12-month errors by the period of the forecast target.
+
+\qmtable{relative_rmse_by_period}{RMSE over all maturities, divided by the random walk RMSE, at the 12-month horizon.}
+
+\qmtable{bias_3m_by_period}{The average error of the 3M forecast at the 12-month horizon, in bp.
+A positive value means that the forecast was too high.}
+
+\qmfigure{cumulative_gain}{The cumulative gain against the random walk for the 3M yield at the 12-month horizon.
+The line goes up when the model is more accurate than the random walk.}
+
+\begin{itemize}
+  \item \textbf{2005--2008, 2016--2021, and 2022--2024.} The models are close to the random walk and sometimes better.
+        In 2022--2024 the state-space model has 93\% of the random walk error.
+  \item \textbf{2009--2015.} All models are much worse. They expect the short rate to return to its long-run mean,
+        but the Federal Reserve held it at zero for 7 years. The AR(1) model forecast a
+        3M yield that was on average
+        1.39 percentage points too high, and its error was 2 times the random walk error.
+  \item \textbf{2022--2024.} Every forecast, including the random walk, was too low, because the hikes were faster
+        than any model expected.
+\end{itemize}
+
+The mean-reversion assumption is the reason for both the wins and the losses.
+It helps when rates really move back toward their average. It hurts when policy holds
+rates far from their past
+average for a long time.
+
+\section{What the results mean}
+
+A Treasury curve supports duration positioning, asset-liability management, and stress
+testing. A forecast model must improve on the no-change forecast after accounting for
+estimation error and changing rate regimes.
+
+Nelson--Siegel describes the curve with a median error near 10 basis points. Svensson
+reduces the median fit error to about 1.7 basis points. No model significantly beats the
+random walk from 2005--2024. The result supports factor models for curve compression and
+scenario generation, but not a reliable directional forecast.
+
+\paragraph{What I would check next} Does a model that accounts for the lower bound improve short-rate forecasts against the random walk
+in a new test period?
+
+\section{Conclusions}
+
+\begin{table}[H]
+\caption{Answers to the questions of this project.}
+\centering\small
+\begin{tabular}{>{\raggedright}p{5.4cm}>{\raggedright\arraybackslash}p{9.8cm}}
+\toprule
+Question & Answer \\
+\midrule
+Does a 3-factor formula describe the curve? & Mostly. Nelson-Siegel has a median error
+of 10\,bp; Svensson (4 factors) has 1.7\,bp. \\
+Do the factors have a meaning? & Yes. Level is the long-maturity yield; slope and
+curvature follow simple yield spreads. \\
+Do the forecasts beat the random walk? & Not in 2005--2024. No model is significantly
+better at any maturity. \\
+Which model is best? & The state-space model (one-step estimation). The two-step AR(1)
+model is the worst. \\
+Why do the models fail? & They assume that rates return to their past average. At zero
+rates this assumption is wrong. \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{keyresult}[Recommendation]
+Use the random walk as the default forecast for Treasury yields. A factor model is still
+useful to describe and
+simulate the curve. A forecast model needs a better treatment of the zero lower bound
+and of regime changes.
+\end{keyresult}
+
+\paragraph{Next steps} The PLAN.md extensions address these failures: a shadow-rate model for the zero lower bound
+(with the extended Kalman, unscented Kalman, and particle filters), stochastic volatility, and conformal forecast intervals.
+
+\appendix
+\section{How the code works}
+
+The code is in \texttt{nelson\_siegel\_curves.py}, \texttt{factor\_dynamics.py}, and
+\texttt{forecast\_evaluation.py}.
+
+\paragraph{Svensson fit}
+For fixed decay times the 4 betas are a linear least squares problem. A grid search over
+the 2 decay times gives the
+3 best start points. A bounded nonlinear least squares solve (decay times from 0.05 to 30 years) from each start point
+adjusts all 6 parameters, and the best solution is kept.
+
+\paragraph{Two-step forecasts}
+The factor forecast is direct: for horizon $h$, regress $\beta_{t+h}$ on $(1, \beta_t)$
+and apply the fit to the last
+factor value. AR(1) uses one regression for each factor, and VAR(1) uses all 3 factors
+in each regression.
+
+\paragraph{State-space model}
+\[
+  y_t = \Lambda(\lambda)\,\beta_t + \varepsilon_t,\quad \varepsilon_t \sim N(0, H),
+  \qquad
+  \beta_t = \mu + A(\beta_{t-1} - \mu) + \eta_t,\quad \eta_t \sim N(0, Q),
+\]
+with $H$ diagonal. The Kalman filter gives the exact Gaussian log-likelihood. PyTorch
+calculates its gradient,
+and L-BFGS maximizes it over $\lambda$, $\mu$, $A$, the Cholesky factor of $Q$, and $H$
+(28 parameters).
+Each variance in $H$ has a floor of $10^{-6}$ (0.1\,bp standard deviation), because the
+likelihood can otherwise push a
+variance to zero. The $h$-step forecast is $\Lambda(\mu + A^h(\beta_{t|t} - \mu))$.
+
+\paragraph{Diebold-Mariano test}
+With the loss difference $d_t = e_{\text{model},t}^2 - e_{\text{RW},t}^2$, the statistic
+is
+$\bar d / \sqrt{\widehat{\mathrm{LRV}}/T}$, where the long-run variance uses Newey-West weights with $h-1$ lags.
+The statistic has the small-sample correction of Harvey, Leybourne, and Newbold (1997)
+and uses a $t_{T-1}$ distribution.
+
+\paragraph{Tests}
+The tests check that the curvature loading peaks at 30 months for the Diebold-Li
+$\lambda$, that the Nelson-Siegel and
+Svensson fits recover the parameters of exact curves, that the Kalman log-likelihood
+equals the joint Gaussian density
+of all observations, the Diebold-Mariano statistic on a small example, and that the
+forecast test uses only data up to
+each forecast date.
+
+\end{document}

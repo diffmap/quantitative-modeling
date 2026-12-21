@@ -1,0 +1,299 @@
+\documentclass[11pt]{article}
+\usepackage{../../qmreport}
+
+\qmsubject{Numerical methods}
+\qmtitle{Monte Carlo Methods}
+\qmsubtitle{How do I choose a simulation method for an option price or a Greek?}
+
+\begin{document}
+\qmmaketitle
+
+\begin{keyresult}[What I built]
+I priced an arithmetic Asian call with plain Monte Carlo, then used a geometric Asian call as a
+control variate. I combined that control with Sobol sampling and a Brownian bridge. At 16,384
+paths, the root mean square error fell from 0.057 to 0.00027. For Greeks, I compared pathwise
+differentiation with the likelihood ratio estimator on payoffs with a kink or a jump. I also
+tested multilevel Monte Carlo across time grids.
+\end{keyresult}
+
+\section{The problem}
+
+\textbf{Monte Carlo} simulates many random paths of the stock price, calculates the payoff on each path, and takes the
+average. It works for almost any payoff and any number of risk factors, where trees and
+grids (the lattice methods and finite differences projects) become too
+large. Its weakness is accuracy: the error falls only like $1/\sqrt{N}$ with $N$ paths,
+so 100 times more paths give
+only 10 times more accuracy.
+
+This report asks 3 questions:
+\begin{enumerate}
+  \item How much do the standard tricks cut the error for a fixed number of paths: antithetic variates, a control
+        variate, and quasi-random (Sobol) numbers with a Brownian bridge?
+  \item Which method gives the Greeks (delta, vega, gamma) reliably, and where does each one fail?
+  \item When the model needs small time steps (the Heston model), how much does multilevel Monte Carlo save?
+\end{enumerate}
+
+\section{Variance reduction on an Asian option}
+
+The test option is an \textbf{arithmetic Asian call}: the payoff is the average of the
+stock price on 16 equally
+spaced dates over 1 year, less the strike of 100. The stock starts at 100, with an
+interest rate of 5\% and a
+volatility of 20\%. No formula exists for this option. The control variate is the
+\textbf{geometric Asian call}, which
+uses the geometric average instead. Its price has a closed form (5.84167), and it moves
+almost exactly with the
+arithmetic payoff on each path.
+
+For each method and each number of paths, the project runs 32 independent replications
+(new seeds, or new Sobol
+scrambles) and measures the RMSE against a reference price (6.05789) from 8 runs of
+$2^{20}$ paths with the best method.
+
+\qmfigure{asian_rmse}{The RMSE of each method against the number of paths. The grey line has the slope $-1/2$ of plain
+Monte Carlo.}
+
+\qmtable{asian_rmse}{The RMSE with 16{,}384 paths, the variance reduction factor against plain Monte Carlo with the
+same number of paths, and the fitted rate $k$ in RMSE $\propto N^{-k}$.}
+
+\begin{itemize}
+  \item \textbf{Antithetic variates} give a small gain (a factor of about 1.6). They work best when the payoff moves in
+        one direction with the random numbers and almost linearly. The Asian call is
+        flat (zero) on about half of the
+        paths, so the mirror path often adds no information.
+  \item \textbf{The control variate} gives the largest gain of the pseudo-random methods (about 1{,}300), because the
+        geometric and arithmetic averages move almost together on every path.
+  \item \textbf{Sobol numbers} converge faster than $1/\sqrt{N}$ (a fitted rate of 0.67, against 0.49 for plain Monte
+        Carlo). The \textbf{Brownian bridge} adds a large gain (a factor of about
+        2{,}500 in total, rate 0.80): it uses
+        the first, most even Sobol coordinates for the final price and the midpoints,
+        which decide most of the payoff.
+  \item The combination of the control variate, Sobol numbers, and the bridge is the most accurate: a factor of about
+        43{,}000, which is the accuracy of plain Monte Carlo with about 700 million paths.
+\end{itemize}
+
+\section{Greeks}
+
+The test option is the 1-year call with a strike of 105 from the finite differences and
+lattice methods projects (stock 100, rate 5\%, dividend yield
+2\%, volatility 20\%), plus a \textbf{digital} call that pays 1 if the stock ends above 105. There are 3 methods:
+\begin{itemize}
+  \item \textbf{Bump and revalue}: reprice with the stock (or volatility) moved up and down by 1\%, with the same random
+        numbers.
+  \item \textbf{Likelihood ratio}: multiply the payoff by the derivative of the log density of the final stock price.
+        It never differentiates the payoff, so it works for any payoff, but it has a
+        larger spread.
+  \item \textbf{Pathwise (AAD)}: PyTorch differentiates the simulation on each path automatically (adjoint algorithmic
+        differentiation). It gives all first-order Greeks for about the cost of one
+        extra pricing.
+\end{itemize}
+
+\qmtable{greeks}{Greeks from 262{,}144 paths. Standard errors are in brackets.}
+
+\begin{keyresult}
+For delta and vega of the call, all 3 methods are correct. Pathwise (AAD) and bump have
+the same small spread; the
+likelihood ratio spread is about 2 to 3.5 times larger. \textbf{Pathwise (AAD) fails
+where the payoff has a step}:
+the gamma of a call and the delta of a digital come out as exactly zero, because the
+derivative of a step is zero almost
+everywhere. The method does not warn about this. The likelihood ratio gives both
+correctly.
+\end{keyresult}
+
+\paragraph{The bump size for a digital}
+Bump and revalue also works for the digital, but only with a careful choice of the bump
+size $h$.
+
+\qmfigure{digital_bump}{The error of the bumped digital delta (65{,}536 paths, 20 replications) against the bump size.}
+
+A small bump gives a huge spread: only the few paths that end within $h$ of the strike
+change their payoff, and each
+one contributes $1/(2h)$. With $h$ = 0.01 USD the RMSE is about 25 times the likelihood
+ratio RMSE. A large bump gives a
+bias, because it measures the slope over a wide range. The best bump (about 3 USD here)
+balances the two and is about
+as accurate as the likelihood ratio, but nobody knows the best bump in advance, and it
+depends on the option.
+
+\section{Multilevel Monte Carlo}
+
+For the Heston model there is no exact way to simulate the paths, so the simulation uses
+small time steps (here the
+Euler scheme with full truncation of the variance). This adds a \textbf{bias}: the error
+of the time stepping. To halve
+the bias, plain Monte Carlo needs twice as many time steps, and to halve the random
+error it needs 4 times as many
+paths. For a target error $\varepsilon$ the cost grows like $\varepsilon^{-3}$.
+
+\textbf{Multilevel Monte Carlo} (Giles, 2008) writes the fine-step price as a sum:
+$E[P_L] = E[P_0] + \sum_{l=1}^{L} E[P_l - P_{l-1}]$, where level $l$ uses $2^{l+1}$ time steps. Each difference uses the
+same random numbers on the fine and the coarse path, so it has a small variance and
+needs few paths. Most of the paths
+go to level 0, which is cheap. The gain depends on how fast the variance of the
+differences falls from level to level:
+\begin{itemize}
+  \item \textbf{GBM with the Milstein scheme}: a test case with an exact answer (Black-Scholes).
+  \item \textbf{Heston with the Euler scheme}: the exact answer is the Fourier price from the finite differences project.
+\end{itemize}
+Both use a 1-year at-the-money call, rate 2.5\%, and the Heston parameters from the
+finite differences project
+($v_0 = \theta = 0.04$, $\kappa = 1.5$, $\sigma = 0.3$, $\rho = -0.9$). The GBM volatility is 20\%.
+
+\qmfigure{mlmc_levels}{The variance and the mean of the level differences, from 131{,}072 samples per level.}
+
+The variance falls by a factor of $2^{1.95}$ per level for GBM with Milstein, and only
+by $2^{1.21}$ for Heston with
+Euler, because the Euler scheme is less accurate path by path.
+
+\paragraph{Cost for a target error}
+Giles' adaptive algorithm chooses the number of levels and the samples on each level for
+a target RMSE. The cost is
+the total number of time steps simulated. The cost of plain Monte Carlo is the cost for
+the same RMSE on the finest
+level that MLMC uses.
+
+\qmfigure{mlmc_cost}{The cost multiplied by the squared target error. A flat line means the ideal cost of
+$\varepsilon^{-2}$.}
+
+\qmtable{mlmc_cost}{Results for 4 target errors. The error is against the exact price.}
+
+\begin{keyresult}
+For GBM with Milstein, MLMC is close to the ideal cost. The saving doubles each time the
+target error halves, from about
+3 at 0.04 to about 29 at 0.005. For Heston with Euler every level costs about the same, so MLMC costs more than plain
+Monte Carlo down to a target of 0.01, and saves only a factor of 1.3 at 0.005.
+\end{keyresult}
+
+The errors against the exact prices are random. Most are below the target, and the
+largest is about 1.4 times the
+target, as expected for a target RMSE.
+
+\paragraph{Antithetic variates in MLMC}
+A pair of antithetic paths costs 2 paths, so it helps only if it more than halves the
+variance.
+
+\qmtable{mlmc_antithetic}{The variance multiplied by the cost per sample, for each level. A gain above 1 means that the
+antithetic pairs help.}
+
+Antithetic variates help where the quantity moves in one direction with the random
+numbers: the payoff itself on level 0
+(a gain of 1.8 for GBM and 1.9 for Heston). For the level differences the result depends on the scheme. For GBM with
+Milstein there is a small gain of 1.1 to 1.2 on every level. Level 0 carries almost all
+the cost, so the saving of the
+whole MLMC run is close to the level-0 gain. For Heston with Euler there is a loss on
+every level above 0 (a gain of
+about 0.8): the difference between the fine and the coarse Euler path does not move in
+one direction with the random
+numbers. For this scheme, antithetic pairs belong on level 0 only.
+
+\section{What the results mean}
+
+A derivatives desk uses Monte Carlo when the payoff depends on the full path, several
+risk factors, or a future exercise decision. The desk must meet a pricing tolerance and
+a runtime budget while producing reliable Greeks.
+
+The geometric-Asian control variate gives a variance-reduction factor of about 1,300.
+Sobol points with a Brownian bridge give about 2,500, and the combined gain is about
+43,000. Pathwise AAD is suitable for smooth payoffs but fails at payoff steps. MLMC
+saves about 29 at target error 0.005 for Milstein GBM, but it helps Heston Euler only
+below about 0.01.
+
+\paragraph{What I would check next} For a new payoff, how quickly does the variance of the multilevel correction fall as I refine the
+time step?
+
+\section{Conclusions}
+
+\begin{table}[H]
+\caption{Answers to the questions of this project.}
+\centering\small
+\begin{tabular}{>{\raggedright}p{4.6cm}>{\raggedright\arraybackslash}p{10.6cm}}
+\toprule
+Question & Answer \\
+\midrule
+Which variance reduction helps most for the Asian option? & The geometric control
+variate (factor 1{,}300) and Sobol
+numbers with a Brownian bridge (2{,}500). Together: 43{,}000. Antithetic variates: only
+1.6. \\
+Which method for the Greeks? & Pathwise (AAD) for smooth payoffs: low spread, all Greeks
+at once. The likelihood ratio
+for steps (digitals, gamma), where AAD silently returns zero. \\
+When does multilevel Monte Carlo pay off? & When the level variance falls fast
+(Milstein: a saving of 29 at a target
+of 0.005). With the Heston Euler scheme it pays off only below a target of about 0.01.
+\\
+Where do antithetic variates help? & Where the quantity moves in one direction with the
+random numbers: the payoff
+(gain 1.6 to 1.9), not the Heston Euler level differences (0.8). \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{keyresult}[Recommendation]
+Use a control variate whenever a related product has a formula, and Sobol numbers with a
+Brownian bridge for
+path-dependent payoffs. Do not use AAD alone for payoffs with steps. Use MLMC with a
+scheme of strong order 1 when
+one exists, and put antithetic pairs only where they reduce the variance per unit of
+cost.
+\end{keyresult}
+
+\paragraph{Next steps} The extensions in PLAN.md: Longstaff-Schwartz for American options, and the antithetic MLMC
+estimator of Giles and Szpruch, which reaches a fast variance decay without the Milstein
+correction terms.
+
+\appendix
+\section{How the code works}
+
+All simulation runs in PyTorch in double precision. The path generation is in
+\texttt{path\_sampling.py}, the Asian
+example in \texttt{asian\_variance\_reduction.py}, the Greeks in \texttt{mc\_greeks.py},
+and MLMC in
+\texttt{multilevel\_monte\_carlo.py}.
+
+\paragraph{Paths}
+Sobol points come from \texttt{torch.quasirandom.SobolEngine} with Owen scrambling,
+mapped to normals with the inverse
+normal distribution function. The bridge sets $W(T) = \sqrt{T}\,z_1$, then fills each
+midpoint $t$ between $t_l$ and
+$t_r$ from $W(t) \sim N\big(\frac{(t_r - t) W(t_l) + (t - t_l) W(t_r)}{t_r - t_l}, \frac{(t - t_l)(t_r - t)}{t_r - t_l}\big)$.
+
+\paragraph{Geometric Asian price}
+With fixing times $t_i$, $\ln G$ is normal with mean $\ln S_0 + (r - q -
+\sigma^2/2)\,\bar t$ and variance
+$\sigma^2 n^{-2} \sum_{i,j} \min(t_i, t_j)$, which gives a Black-Scholes-type formula. The control variate coefficient
+is the regression coefficient of the arithmetic on the geometric payoff, from the same
+sample.
+
+\paragraph{Likelihood ratio weights}
+With $S_T = S_0 \exp((r - q - \sigma^2/2)T + \sigma\sqrt{T} Z)$, the weights are
+$Z/(S_0\sigma\sqrt{T})$ for delta,
+$(Z^2 - 1)/\sigma - Z\sqrt{T}$ for vega, and $(Z^2 - 1 - Z\sigma\sqrt{T})/(S_0\sigma\sqrt{T})^2$ for gamma.
+
+\paragraph{AAD}
+Each path gets its own copy of $S_0$ and $\sigma$ as a tensor that requires a gradient,
+so one backward pass gives the
+derivative on every path and its standard error. Gamma is a second backward pass.
+
+\paragraph{MLMC}
+The Milstein step is $S_{k+1} = S_k(1 + (r - q)\Delta t + \sigma\Delta W +
+\tfrac12\sigma^2(\Delta W^2 - \Delta t))$.
+The Heston step uses $v^+ = \max(v, 0)$ in the drift and the diffusion of both
+equations, with
+$\Delta W_2 = \rho\,\Delta W_1 + \sqrt{1-\rho^2}\,\Delta Z$. The coarse path adds pairs of fine increments. The sample
+counts are $N_l = \lceil 2\varepsilon^{-2}\sqrt{V_l/C_l}\sum_k \sqrt{V_k C_k}\rceil$. A
+new level is added while the
+estimated bias $\max(|Y_L|, |Y_{L-1}|/2^\alpha)/(2^\alpha - 1)$, with weak order $\alpha
+= 1$, is above
+$\varepsilon/\sqrt2$.
+
+\paragraph{Tests}
+The tests check the Brownian covariance for every sampler, the antithetic pairs, the
+geometric Asian formula against
+simulation and against Black-Scholes with one fixing, the error reduction of the control
+variate and the bridge, delta
+and vega of every Greek method, the zero AAD gamma and digital delta, the likelihood
+ratio digital delta and gamma, the
+MLMC price against Black-Scholes, and the level variance decay of both schemes.
+
+\end{document}

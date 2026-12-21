@@ -1,0 +1,336 @@
+\documentclass[11pt]{article}
+\usepackage{../../qmreport}
+
+\qmsubject{Term structure}
+\qmtitle{Treasury Curve Construction}
+\qmsubtitle{How do I build a Treasury curve and measure a bond's exposure between quoted maturities?}
+
+\begin{document}
+\qmmaketitle
+
+\begin{keyresult}[What I built]
+I fit 13 Treasury quotes using linear interpolation of zero rates, flat forwards, a cubic spline,
+and monotone convex interpolation. I compared the implied forward rates and shifted individual
+quotes to see which maturities affected the test bond. Since every method matched the input
+quotes, I also withheld one maturity at a time. Monotone convex interpolation gave the lowest root
+mean square error across omitted maturities, at 8.9 basis points.
+\end{keyresult}
+
+\section{The problem}
+
+Every day the U.S.\ Treasury publishes interest rates (yields) for 13 fixed maturities,
+from 1 month to 30 years.
+A trader or a risk system needs a rate for \emph{every} maturity, for example 8.5 years,
+to calculate the value of a bond.
+A \textbf{yield curve} is a rule that gives a rate for every maturity and matches the 13
+published rates exactly.
+
+Many curves go through the same 13 points. The method that fills the gaps is the
+\textbf{interpolation method}.
+This report compares 4 interpolation methods. It shows how the choice changes the curve,
+the risk numbers, and the hedge.
+
+\subsection{The 4 methods}
+
+\begin{table}[H]
+\caption{The interpolation methods in this project.}
+\centering\small
+\begin{tabular}{>{\raggedright}p{2.6cm}>{\raggedright}p{3.7cm}>{\raggedright}p{3.5cm}>{\raggedright\arraybackslash}p{4.4cm}}
+\toprule
+Method & How it fills the gaps & Expected strength & Expected weakness \\
+\midrule
+Linear & Straight lines between the zero rates & Simple; a change at one tenor stays
+local & Forward rates jump at each tenor \\
+Flat forward & Constant forward rate between tenors & The standard choice for risk
+systems & Forward rates are steps \\
+Cubic spline & One smooth curve through all zero rates & Smooth & A change at one tenor
+moves the whole curve \\
+Monotone convex & Smooth forwards with local control (Hagan and West, 2006) & Smooth and
+local & More complex; the risk has small kinks \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The Treasury has used the monotone convex method for its own par curve since December
+2021.
+
+\section{The data}
+
+The project uses the daily Treasury par yield curve from 2019 to 2024 (1{,}501 days).
+The detailed examples use one day, 2023-06-30. On this day the curve is
+\textbf{inverted}:
+short-term rates (above 5.4\%) are higher than long-term rates (near 3.8\%). The curve
+also has a hump.
+This shape makes the differences between the methods easy to see.
+
+\qmfigure[0.85\linewidth]{quotes}{The 13 Treasury par yields on 2023-06-30. These points are the only input to each curve.}
+
+\section{Fitting the curves}
+
+Each fit finds the zero rates at the 13 tenors that make all 13 Treasury bonds worth
+exactly their face value.
+All 4 methods match the quotes. The errors are smaller than $10^{-10}$, which is USD
+0.0001 on a USD 1 million bond.
+The fit succeeded on every day from 2019 to 2024.
+
+\qmtable{fit_error}{The largest pricing error of the 13 input bonds on 2023-06-30.}
+
+So the quotes alone cannot tell us which method is ``right''. The methods differ only
+\emph{between} the tenors.
+Figure~\ref{fig:fitted_par_yields} shows that the 4 par yield curves are almost the
+same.
+
+\qmfigure{fitted_par_yields}{The fitted par yield curves and the Treasury quotes. The 4 curves almost overlap.}
+
+\section{The shape of the forward curve}
+
+The differences become clear in the \textbf{forward rates}. A forward rate uses the
+slope of the curve,
+so it shows every small bend.
+
+\qmfigure{forward_rates}{Forward rates for each method. The other 3 methods are in grey for comparison.}
+
+\begin{itemize}
+  \item \textbf{Linear} gives a sawtooth: the forward rate jumps at every tenor.
+  \item \textbf{Flat forward} gives steps: the forward rate is constant between tenors.
+  \item \textbf{Cubic spline} is smooth, but its forward rate falls to about 1.7\% at 30 years.
+        No quote supports this drop. It comes from the end condition of the spline.
+  \item \textbf{Monotone convex} is smooth and stays inside the range of the quotes.
+\end{itemize}
+
+The roughness in Table~\ref{tab:forward_shape} measures how much the forward curve bends
+in total,
+$\int_0^{30} f'(t)^2\,dt$. A lower number is smoother.
+
+\qmtable{forward_shape}{Roughness and range of the forward curve on 2023-06-30.}
+
+\begin{keyresult}
+Monotone convex is about 9 times smoother than the cubic spline, and it does not create
+the false drop at 30 years.
+\end{keyresult}
+
+\section{Locality: does a change at one tenor stay local?}
+
+Suppose that the 10Y quote goes up by 1\,bp and the other quotes do not change.
+A \textbf{local} method changes the curve only near 10 years.
+A \textbf{non-local} method also moves the curve at 2 years or 30 years.
+Non-local behavior is a problem for hedging: a trade at one tenor creates risk at tenors
+that are far away.
+
+Figure~\ref{fig:locality} shows the change in the forward rate at each maturity.
+The changes are exact derivatives, not the result of a refit with a bumped quote.
+
+\qmfigure{locality}{The forward rate change for +1\,bp on the 10Y quote. The shaded band is the range between the
+neighbor tenors, 7Y and 20Y.}
+
+\qmtable{locality}{The share of the total forward change that is outside the neighbor tenors.}
+
+For linear and flat forward, almost all of the change stays between the neighbor tenors.
+Monotone convex lets about 11\% go outside. The cubic spline moves the whole curve:
+about a third of the change is
+outside the neighbors, including a wave in the 0--5 year range.
+
+\section{Hedging a bond between two tenors}
+
+The example bond matures in 8.5 years and pays a 4.5\% coupon twice a year. The face
+value is USD 1 million.
+Its maturity is between the 7Y and 10Y tenors, so a sensible hedge uses 7Y and 10Y
+Treasuries only.
+
+The \textbf{key-rate DV01} is the price change for +1\,bp on one tenor, with the curve
+fitted again.
+The sum over all tenors is the DV01 for a parallel move of the whole curve.
+
+\qmfigure{key_rate_dv01}{Key-rate DV01 of the 8.5Y 4.5\% bond, in USD per +1\,bp.}
+
+\qmtable{key_rate_dv01}{Key-rate DV01 in USD for each USD 1 million face value. The 1M to 1Y tenors are near zero
+and are not shown.}
+
+\begin{keyresult}
+All 4 methods agree on the total risk: the bond loses about USD 729 for a 1\,bp parallel
+rise in rates.
+Linear, flat forward, and monotone convex put about 99\% of the risk on 7Y and 10Y, so
+the hedge is two trades.
+The cubic spline spreads the risk over 5 tenors with mixed signs, for example +USD 181
+on 5Y and $-$USD 558 on 7Y.
+A hedge from these numbers needs trades in tenors that the bond does not depend on.
+\end{keyresult}
+
+\section{Are the risk numbers stable?}
+
+A common way to calculate DV01 is \textbf{bump and refit}: move a quote by a small
+amount, fit the curve again,
+and measure the price change. The exact derivative must agree with this result for a
+small bump.
+Figure~\ref{fig:bump_ratio} shows the ratio of the two values for the 7Y tenor. A ratio
+of 1 means that they agree.
+
+\qmfigure{bump_ratio}{The 7Y key-rate DV01 from bump and refit, divided by the exact value, for bump sizes from
+0.0001\,bp to 10\,bp.}
+
+For 3 methods the ratio stays at 1 for every bump size up to 10\,bp.
+For monotone convex the ratio falls to about 0.97 at 1\,bp and 0.90 at 10\,bp.
+
+The reason is that monotone convex chooses one of 4 formulas for each gap between
+tenors.
+A large bump can change the formula in a gap, so the curve responds with a kink.
+The same kink caused the one hard fitting day in 2019--2024 (2020-12-11), so the fit
+accepts an error of
+$10^{-10}$ instead of $10^{-12}$.
+
+\begin{keyresult}
+A risk system that uses monotone convex must use exact derivatives or a very small bump.
+A 10\,bp bump understates the 7Y risk by about 10\%.
+\end{keyresult}
+
+\section{Which method fills the gaps best?}
+
+The quotes cannot tell us which method is right, because every method matches them.
+This test makes a gap where we \emph{do} know the answer:
+
+\begin{enumerate}
+  \item Remove one quote, for example 7Y.
+  \item Fit the curve to the other 12 quotes.
+  \item Use the curve to predict the 7Y yield, and compare the prediction with the real quote.
+\end{enumerate}
+
+The test repeats this for every month-end in 2019--2024 and for the 2Y, 3Y, 5Y, 7Y, 10Y,
+and 20Y tenors.
+The score is the root mean square error (RMSE) in basis points. Lower is better.
+
+\qmfigure{leave_one_out}{The error when one tenor is removed and predicted from the other tenors.}
+
+\qmtable{leave_one_out}{RMSE of the predicted yield, in bp, for month-ends from 2019 to 2024.}
+
+\begin{itemize}
+  \item Over all tenors, monotone convex has the lowest error (8.9\,bp) and the cubic spline has the highest (11.9\,bp).
+  \item No method is best at every tenor.
+  \item The 20Y errors are the largest. When 20Y is removed, the gap from 10Y to 30Y is 20 years wide.
+\end{itemize}
+
+This test is harder than normal use, because removing a tenor makes the gap twice as
+wide.
+The numbers rank the methods. They are not the error of the full curve.
+
+\section{Comparison with the Federal Reserve curve}
+
+The Federal Reserve publishes its own curve, the GSW curve (G\"urkaynak, Sack, and
+Wright, 2007).
+It uses a different formula (Svensson) and different bonds (older, ``off-the-run''
+issues).
+The Treasury quotes come from the newest, ``on-the-run'' issues. So the two curves must
+not agree exactly.
+This section is a comparison, not a test.
+
+The comparison uses every Friday in 2019--2024 and the zero rates at 4, 8, 15, and 25
+years.
+These maturities are between the tenors, so the interpolation method controls the
+result.
+
+\qmfigure{gsw_difference}{The root mean square difference between each curve and the GSW zero curve.}
+
+\qmtable{gsw_difference}{RMS difference from the GSW zero rate, in bp, for Fridays from 2019 to 2024.}
+
+\begin{itemize}
+  \item At 8Y all 4 methods differ from GSW by about 2.2--2.4\,bp. The methods agree with each other here,
+        so the difference comes from the different bonds, not from the interpolation.
+  \item At 25Y the cubic spline is the closest (4.3\,bp) and flat forward is the farthest (9.7\,bp).
+        GSW and the cubic spline are both smooth formulas, so they bend in a similar way
+        in the wide 20Y--30Y gap.
+\end{itemize}
+
+\section{What the results mean}
+
+A fixed-income desk needs a discount factor and forward rate for every payment date.
+Market data provide only a limited set of quotes, so the curve method determines the
+rates and risk assigned between quoted maturities.
+
+All four methods reproduce the 13 Treasury quotes to numerical precision.
+Monotone-convex interpolation produces a forward curve about nine times smoother than
+the cubic spline and gives the best missing-tenor RMSE of 8.9 basis points. Flat-forward
+and linear interpolation keep less than 3\% of a quote shock beyond neighboring tenors.
+
+\paragraph{What I would check next} For a bond between quoted maturities, how much does the hedge change when I switch from flat-forward
+to monotone convex interpolation?
+
+\section{Conclusions}
+
+\begin{table}[H]
+\caption{Answers to the questions of this project.}
+\centering\small
+\begin{tabular}{>{\raggedright}p{5.6cm}>{\raggedright\arraybackslash}p{9.6cm}}
+\toprule
+Question & Answer \\
+\midrule
+Do all methods match the quotes? & Yes, to $10^{-10}$. The quotes cannot select a
+method. \\
+Which forward curve is the smoothest? & Monotone convex, about 9 times smoother than the
+cubic spline. \\
+Which method keeps risk the most local? & Flat forward and linear: less than 3\% of a
+change goes beyond the neighbor tenors. \\
+Which gives the cleanest hedge for a bond between tenors? & Linear, flat forward, and
+monotone convex: about 99\% on the 2 nearest tenors. \\
+Which best predicts a missing tenor? & Monotone convex (8.9\,bp RMSE), but no method
+wins at every tenor. \\
+Which is closest to the Fed curve at 25Y? & Cubic spline (4.3\,bp). \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{keyresult}[Recommendation]
+Use monotone convex for a general-purpose curve: it is smooth, mostly local, and
+predicts best.
+Calculate its risk with exact derivatives, not large bumps.
+Use flat forward when the main job is key-rate hedging.
+Do not use the natural cubic spline for risk, because it spreads the risk of one bond
+over many tenors.
+\end{keyresult}
+
+\paragraph{Next steps} Build a SOFR swap curve with business-day calendars and day-count rules.
+Then try the extensions: kernel ridge curves (Filipovi\'c, Pelger, and Ye), Gaussian
+process curves,
+and smoothing splines.
+
+\appendix
+\section{How the code works}
+
+This appendix is for readers who want the mathematics. The code is in
+\texttt{curve\_fitting.py} and \texttt{method\_comparison.py}.
+
+\paragraph{One representation for all methods}
+Each method defines the integrated forward rate $I(t) = r(t)\,t = -\ln P(t)$ from the
+node zero rates
+$z = (r_1, \dots, r_n)$, where $P(t)$ is the discount factor. The forward rate is $f(t) = I'(t)$.
+PyTorch calculates $f(t)$ by automatic differentiation of $I(t)$.
+
+\paragraph{The fit}
+A Treasury note with par yield $q_j$ and maturity $T_j$ pays the coupon $q_j/2$ every 6
+months.
+The fit solves the 13 equations
+\[
+  R_j(z, q) = \frac{q_j}{2} \sum_{k} P(t_k) \;+\; P(T_j) \;-\; 1 = 0, \qquad j = 1,
+  \dots, 13,
+\]
+with Newton's method on all equations together. Bills with a maturity of 6 months or
+less pay once,
+$R_j = (1 + q_j T_j)\,P(T_j) - 1$. PyTorch calculates the Jacobian $\partial R / \partial z$.
+
+\paragraph{Risk without a refit}
+At the solution $R(z(q), q) = 0$. The implicit function theorem gives the change in the
+node rates for a change
+in the quotes,
+\[
+  \frac{\partial z}{\partial q} = -\left(\frac{\partial R}{\partial z}\right)^{-1} \frac{\partial R}{\partial q}.
+\]
+For a bond with value $V(z)$, the key-rate DV01 for quote $j$ is
+$\frac{\partial V}{\partial z} \frac{\partial z}{\partial q_j} \times 10^{-4}$.
+The same formula with $V = f(t)$ gives the locality plots.
+
+\paragraph{Tests}
+The tests check that each method reproduces the node rates, that the cubic spline
+matches the SciPy natural spline,
+that each fit reprices the inputs to $10^{-10}$, that the exact DV01 matches a bump and
+refit with a
+$10^{-7}$ bump, and that a removed quote is predicted exactly on flat quotes (except by the cubic spline).
+
+\end{document}

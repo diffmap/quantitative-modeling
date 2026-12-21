@@ -1,0 +1,30 @@
+__pycache__/
+*.egg-info/
+.pytest_cache/
+.ipynb_checkpoints/
+.vscode/
+
+# LaTeX build files. The report PDF is kept.
+*.aux
+*.bbl
+*.bcf
+*.blg
+*.dvi
+*.fdb_latexmk
+*.fls
+*.lof
+*.log
+*.lot
+*.nav
+*.out
+*.run.xml
+*.snm
+*.synctex.gz
+*.synctex(busy)
+*.toc
+*.xdv
+_minted*/
+
+# Figure PDFs are inputs for LaTeX only. Each report.pdf contains them.
+# The notebooks write them again. The PNG figures stay in the repository.
+**/figures/*.pdf

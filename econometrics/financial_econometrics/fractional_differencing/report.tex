@@ -1,0 +1,198 @@
+\documentclass[11pt]{article}
+\usepackage{../../../qmreport}
+
+\qmsubject{Econometrics}
+\qmtitle{Fractional Differencing and Long Memory}
+\qmsubtitle{How do I choose a differencing order for a financial time series?}
+
+\begin{document}
+\qmmaketitle
+
+\begin{keyresult}[What I built]
+I compared the Geweke-Porter-Hudak, local Whittle, and exact local Whittle estimates on simulated
+series with known memory. Adding two level shifts produced an estimated memory parameter near 0.3
+even when the series had no long memory. I then built a fractionally differenced SPY price feature
+and checked stationarity with the augmented Dickey-Fuller and KPSS tests. I tested its five-day
+return forecasts separately from the ARFIMA and HAR forecasts of realized variance.
+\end{keyresult}
+
+\section{The problem}
+
+A unit-root test asks if a series is I(0) or I(1). Realized volatility, VIX, and credit
+spreads revert slowly, but they
+do not have a constant variance around a fixed mean. The fractional difference fills the
+gap:
+\[
+(1 - L)^d = \sum_{k \ge 0} w_k L^k, \qquad w_0 = 1, \quad w_k = -w_{k-1}\,\frac{d - k + 1}{k}.
+\]
+For $d < 1/2$ the series is stationary, and its autocorrelation falls like $k^{2d-1}$.
+For $1/2 \le d < 1$ the series is
+not stationary, but a shock dies out. For $d = 1$ a shock is permanent.
+
+\qmfigure{weights}{Left: $|w_k|$ on a log-log scale. Right: the FFD window length for 3 thresholds.}
+
+The weights decay like $k^{-d-1}$ (Figure~\ref{fig:weights}). At the threshold
+$10^{-4}$, the FFD window is 388 days for
+$d = 0.3$ and 38 days for $d = 0.9$. For $d$ below 0.1 the window is shorter again, because every weight after $w_0$
+contains the factor $d$.
+
+\section{Estimating \texorpdfstring{$d$}{d}}
+
+The 3 estimators use the periodogram at the $m$ lowest Fourier frequencies, where
+$f(\lambda) \approx G\lambda^{-2d}$:
+\begin{itemize}
+  \item \textbf{GPH}: OLS of $\log I(\lambda_j)$ on $-\log(4\sin^2(\lambda_j/2))$. Standard error $\pi/\sqrt{24m}$.
+  \item \textbf{Local Whittle (LW)}: $\hat d$ minimizes
+        $\log\bigl(m^{-1}\sum_j \lambda_j^{2d} I(\lambda_j)\bigr) - 2d\,m^{-1}\sum_j \log\lambda_j$. Standard error
+        $1/(2\sqrt{m})$. It is consistent for $d < 1$ and normal for $d < 3/4$.
+  \item \textbf{Exact local Whittle (ELW)}: the same objective on the periodogram of $(1 - L)^d(x - \hat\mu)$, with the
+        mean $\hat\mu$ of Shimotsu (2010). It is consistent and normal for any $d$.
+\end{itemize}
+
+The Monte Carlo study simulates exact ARFIMA(0, $d$, 0) paths with the Davies-Harte
+circulant method, $n = 2000$,
+$m = 139$, and 500 runs for each $d$. For $d \ge 1/2$ the path is the cumulative sum of a stationary path.
+
+\qmtable{estimator_grid}{Bias and RMSE of the 3 estimators, ARFIMA(0, $d$, 0), $n = 2000$, $m = 139$, 500 runs.}
+
+\qmfigure[0.75\linewidth]{estimator_grid}{The bias of $\hat d$ against the true $d$.}
+
+For $d$ from 0 to 1, the bias is 0.024 or less for all 3 estimators
+(Table~\ref{tab:estimator_grid}). LW and ELW have
+an RMSE of 0.045 at $d = 0.4$, and GPH has 0.058. These values agree with the asymptotic
+standard errors, 0.042 and
+0.054. At $d = 1.2$, GPH and LW have biases of $-0.145$ and $-0.131$ (Figure~\ref{fig:estimator_grid}). For
+$1 < d < 2$, the LW estimate converges to 1 (Phillips and Shimotsu 2004). ELW has a bias of $-0.002$ and an RMSE of
+0.045 at $d = 1.2$.
+
+\subsection{Short memory and the bandwidth}
+
+\qmtable{short_memory_bias}{Bias of $\hat d$ for ARFIMA(1, 0.3, 0) with the AR(1) coefficient $\phi$ and the bandwidth $m = n^{\text{power}}$, $n = 2000$,
+500 runs.}
+
+A short-memory term changes the spectrum at higher frequencies, and a wide bandwidth
+includes those frequencies
+(Table~\ref{tab:short_memory_bias}). With $\phi = 0.8$, the ELW bias is $+0.039$ at $m = n^{0.5}$, $+0.245$ at
+$m = n^{0.65}$, and $+0.622$ at $m = n^{0.8}$. A narrow bandwidth removes most of this bias, but the standard error
+grows from 0.042 ($m = 139$) to 0.075 ($m = 44$).
+
+\subsection{Spurious long memory}
+
+\qmtable{level_shifts}{Mean $\hat d$ for an AR(1) with $\phi = 0.5$ plus a mean that switches between $-1$ and $+1$
+with probability $p$ each day. The true $d$ is 0. $n = 2000$, 500 runs.}
+
+Diebold and Inoue (2001) show that rare regime switches produce a periodogram like that
+of a fractional process. With
+no switches, $\hat d$ is 0.04 (Table~\ref{tab:level_shifts}). With approximately 2
+switches in 2,000 days
+($p = 0.001$), $\hat d$ is 0.27 to 0.31. With approximately 20 switches, it is 0.42 to 0.43. An estimate of $d$ alone
+cannot separate long memory from a few breaks.
+
+\section{The memory of market series}
+
+\qmtable{market_memory}{Estimates of $d$ ($m = n^{0.65}$), the ELW 95\% interval, ADF (constant, 1 lag), and KPSS
+(5\% critical value 0.463). Daily data from 2000 to 2025. SPY log RV from 2017 to 2025.}
+
+\begin{itemize}
+  \item \textbf{Log VIX}: $\hat d = 0.80$ (0.74 to 0.85). The interval excludes 0.5 and 1. ADF rejects a unit root
+        ($-7.57$), and KPSS rejects stationarity (1.06), as expected for $1/2 < d < 1$.
+  \item \textbf{SPY log RV}: $\hat d = 0.56$ (0.47 to 0.64). ADF and KPSS disagree in the same way. Andersen,
+        Bollerslev, Diebold, and Labys (2003) find $d$ near 0.4 for exchange-rate
+        volatility. The SPY estimate here
+        is higher.
+  \item \textbf{10-year yield and SPY log price}: $\hat d = 1.05$ and $0.995$. Both intervals contain 1.
+  \item \textbf{Credit spread} (DBAA $-$ DGS10): $\hat d = 1.16$ (1.10 to 1.21). The spread had large level shifts in
+        2008 and 2020, and breaks raise $\hat d$. So this estimate can come from breaks and not from persistence.
+\end{itemize}
+
+\section{FFD features}
+
+L\'opez de Prado (2018) proposes to choose the smallest $d$ at which the FFD log price
+passes the ADF test, and to use
+that series as a feature. The series then keeps more memory of the price than returns
+do.
+
+\qmtable{ffd_orders}{FFD of the SPY log price, 2000 to 2025, threshold $10^{-4}$. Weight sum: $\sum_{k<L} w_k$, the
+share of a linear trend that passes through the filter. The 5\% ADF critical value is
+$-2.86$. corr: the correlation
+with the log price.}
+
+The rule gives $d^* = 0.30$, with ADF $= -3.63$ and a correlation of 0.980
+(Table~\ref{tab:ffd_orders}). But KPSS is
+16.1 at $d = 0.3$ and above 11 for every $d < 1$. Only $d = 1$ passes (0.45).
+
+The cause is algebraic. For the truncated window, $\sum_{k<L} w_k(d) = w_{L-1}(d - 1)$,
+because
+$(1 - L)^d/(1 - L) = (1 - L)^{d-1}$. This sum is positive for $d < 1$. At $d = 0.3$ it is 0.129, so the FFD series
+keeps 12.9\% of the price drift. The SPY log price rose by approximately 2.0, and the
+FFD series rose by approximately
+0.3 (Figure~\ref{fig:ffd_spy}). ADF with a constant tests for a unit root, not for a trend, so the drifting series
+passes it.
+
+\qmfigure{ffd_spy}{Left: the SPY log price and the FFD series at $d^* = 0.3$. Right: the ADF statistic of the FFD
+series against $d$, with the 5\% critical value (dotted) and $d^*$ (dashed).}
+
+\qmtable{ffd_forecasts}{Out-of-sample forecasts of the next 5-day SPY log return, 2010 to 2025, non-overlapping. Each
+year the slope (and $d^*$, where it is estimated) uses only past data. Clark-West:
+reject "no predictability" at 5\%
+above 1.645.}
+
+The FFD feature does not forecast returns (Table~\ref{tab:ffd_forecasts}). The
+out-of-sample $R^2$ against the
+historical mean is $-0.57\%$ with $d^*$ from past data and $-0.64\%$ with $d^* = 0.3$
+from all data, so the look-ahead
+in $d$ does not matter here. The last 1-day return has $R^2 = +0.78\%$, but its
+Clark-West statistic is 1.32, below the
+5\% critical value.
+
+\section{Forecasting log realized variance}
+
+HAR (Corsi 2009) regresses $x_{t+1}$ on the means of $x$ over 1, 5, and 22 days.
+ARFIMA(1, $d$, 0) uses the exact
+operator: $z_{t+1} = \phi y_t - \sum_{k=1}^{t+1} w_k z_{t+1-k}$, with $z = x - \mu$ and
+$y = (1 - L)^d z$. Both use
+$x = \log RV$ and are estimated again every 21 days on all past data. The forecasts cover 1,173 days from December 2020
+to August 2025.
+
+\qmtable{rv_forecasts}{MSE of 1-day forecasts of SPY log realized variance.}
+
+\qmfigure{rv_forecasts}{1-day forecasts of SPY log realized variance.}
+
+The MSE is 0.5506 for ARFIMA and 0.5492 for HAR (Table~\ref{tab:rv_forecasts}), and the
+Diebold-Mariano statistic is
+0.30. ARFIMA is slightly better in 2021 and 2022, and HAR in 2023 to 2025. The 2 forecasts are almost the same line
+(Figure~\ref{fig:rv_forecasts}). The 3 HAR averages capture the memory that matters for a 1-day forecast.
+
+\section{What the results mean}
+
+A quantitative researcher may want to preserve long-run price information while removing
+enough persistence to make a feature usable in a forecast or trading model. Ordinary
+differencing can remove this information completely, while no differencing can leave a
+nonstationary input.
+
+Fractional differencing preserves more level information, but its weights decay slowly.
+The expanding-window implementation can require hundreds of observations. Estimator bias
+becomes material when the memory parameter is near or above one, so the estimated order
+must not be treated as a stable market property without a validation window.
+
+\paragraph{What I would check next} How does the required price history change with the differencing order, and does the transformed
+series retain any out-of-sample forecast value?
+
+\section{Conclusions}
+
+\begin{enumerate}
+  \item Use exact local Whittle when $d$ can be near or above 1.
+  \item The bandwidth decides the result when a short-memory term is present: the ELW bias grows from $+0.04$ to
+        $+0.62$ as $m$ grows from $n^{0.5}$ to $n^{0.8}$ with $\phi = 0.8$.
+  \item A few level shifts produce $\hat d \approx 0.3$ in a series without long memory.
+  \item Log VIX and SPY log realized variance are fractional. The 10-year yield and the SPY price are I(1). The credit
+        spread estimate can come from breaks.
+  \item The FFD series at the minimum ADF order keeps part of the price drift. It fails KPSS and does not forecast
+        returns.
+  \item ARFIMA and HAR forecast log realized variance equally well.
+\end{enumerate}
+
+\textbf{Limits.} ADF uses 1 lag for all series. The return forecasts use 1 feature and a linear model. The realized
+variance sample is 2017 to 2025 only.
+
+\end{document}

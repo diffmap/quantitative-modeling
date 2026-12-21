@@ -1,0 +1,250 @@
+\documentclass[11pt]{article}
+\usepackage{../../qmreport}
+
+\qmsubject{Derivatives pricing}
+\qmtitle{The Volatility Surface}
+\qmsubtitle{How do I turn SPY option quotes into a volatility surface I can use for pricing?}
+
+\begin{document}
+\qmmaketitle
+
+\begin{keyresult}[What I built]
+I fit a separate SVI curve to each of ten SPY expiries, then checked how the curves behaved
+beyond the quoted strikes. I used a joint SSVI fit as the starting point and added penalties
+for butterfly and calendar arbitrage. From that surface, I derived Dupire local volatility
+and priced the options again by Monte Carlo. Across expiries, the simulated implied volatilities
+matched the fitted surface with root mean square errors of 0.03 to 0.18 volatility points.
+I also calibrated Heston to a subset of the quotes and compared Levenberg-Marquardt with
+differential evolution.
+\end{keyresult}
+
+\section{The problem}
+
+The market quotes options at a few strikes and expiries. Each quote has its own implied
+volatility, and together they
+form the \textbf{volatility surface}. A trader needs a volatility for every strike and
+expiry, to price options that
+are not quoted and to feed models of exotic options (the exotic options project). The
+surface must also be free of \textbf{static
+arbitrage}: no combination of options can give a riskless profit.
+
+This report asks 4 questions:
+\begin{enumerate}
+  \item How well does a 5-parameter formula (SVI) fit each expiry of the SPY smile?
+  \item Does that fit allow arbitrage, and what does it cost to remove it?
+  \item What local volatility follows from the arbitrage-free surface, and does it reprice the market?
+  \item When we calibrate the Heston model, does the optimizer matter, and are the parameters stable?
+\end{enumerate}
+
+\section{Data}
+
+The surface uses SPY options at 15:45 on 2025-08-15 (spot USD 643.94) for 10 expiries
+from 7 to 854 days
+(Table~\ref{tab:data_summary}). The discount rate is the Treasury zero rate (Federal Reserve GSW curve). The forward
+of each expiry comes from put-call parity near the money. Only out-of-the-money quotes
+are used, with a mid of at least
+USD 0.05 and a bid-ask spread of at most 50\% of the mid. Each expiry keeps at most 20
+of these quotes, spread evenly
+in $k$: 200 quotes in total, enough to show the shape of each smile.
+
+Our SPY data hold each expiry only for its last 60 days, except from 2025-06-26, when
+all listed expiries are present.
+The weekly Heston calibration therefore uses the 9 weeks from 2025-06-27 to 2025-08-22.
+
+\qmtable{data_summary}{The 10 expiries. ATM vol is the implied volatility at $k = 0$.}
+
+\section{SVI, SSVI, and static arbitrage}
+
+\textbf{Raw SVI} (Gatheral, 2004) describes one expiry with 5 parameters:
+\[
+  w(k) = a + b\left(\rho (k - m) + \sqrt{(k - m)^2 + \sigma^2}\right).
+\]
+The curve is a hyperbola, with straight wings and a smooth bottom. Each expiry is fitted
+alone by least squares on the
+implied volatility.
+
+Gatheral and Jacquier (2014) give exact tests on $w$. The density is positive at $k$ if
+and only if
+\[
+  g(k) = \left(1 - \frac{k w'}{2w}\right)^2 - \frac{w'^2}{4}\left(\frac{1}{w} +
+  \frac14\right) + \frac{w''}{2} \ge 0,
+\]
+and there is no calendar arbitrage if $w(k, T)$ does not fall as $T$ grows. The tests
+use $k \in [-1.5, 1.5]$, beyond
+the quotes, because a surface for pricing must also be valid where there are no quotes.
+
+\textbf{SSVI} fits all expiries with 3 shared parameters $\rho$, $\eta$, $\gamma$, plus the at-the-money total
+variance $\theta_t$ of each expiry:
+\[
+  w(k, \theta_t) = \frac{\theta_t}{2}\left(1 + \rho\varphi k + \sqrt{(\varphi k +
+  \rho)^2 + 1 - \rho^2}\right),
+  \qquad \varphi = \frac{\eta}{\theta_t^\gamma (1 + \theta_t)^{1 - \gamma}}.
+\]
+With $\eta(1 + |\rho|) \le 2$, $\gamma \le 1/2$, and $\theta_t$ increasing, SSVI has no
+static arbitrage. The fit
+enforces these conditions through its parameters.
+
+\textbf{Penalized SVI} follows Gatheral and Jacquier (2014, section 5). Each SVI slice starts from its SSVI slice (an
+SSVI slice is a raw SVI). The fit adds penalty terms where $g < 0.001$, and where $w$
+falls below the slice of the
+previous expiry.
+
+\qmfigure{svi_fits}{The SPY smiles with the bid-ask range (grey), the SVI fits, and the SSVI fit.}
+\qmtable{svi_fits}{Fit error (RMSE, volatility points) and arbitrage tests. A negative min $g$ means butterfly
+arbitrage. A negative calendar gap (cal.\ gap: smallest $w_T - w_{T'}$ on the grid, in
+units of $10^{-4}$) means
+calendar arbitrage against the previous expiry. Pen.: penalized SVI. Half spread: the
+mean bid-ask half spread in
+volatility points.}
+
+\begin{itemize}
+  \item \textbf{SVI fits well where there are quotes}: 0.13 to 0.32 volatility points (Table~\ref{tab:svi_fits}). For
+        the expiries from 35 to 307 days, this is 3 to 5 times the bid-ask half spread.
+  \item \textbf{But it allows arbitrage.} The butterfly test fails for 8 of the 10 SVI fits (all but the 1-week and
+        2-week expiries), and the curves cross for 6 of the 9 pairs of neighboring expiries
+        (Figure~\ref{fig:arbitrage}). Every violation is in the call wing beyond the last quote. $g < 0$ starts between
+        $k = 0.33$ and $k = 1.27$, and the quotes end at $k \le 0.38$. Each slice is fitted alone, so nothing fixes the
+        slope of its call wing.
+  \item \textbf{SSVI is free of arbitrage but too rigid}: 0.66 to 3.54 volatility points. The fit sits on the boundary
+        of its conditions ($\eta(1 + |\rho|) = 2.000$, $\gamma = 0.5$). One $\rho$ for
+        all expiries cannot give both
+        the steep short-dated skew and the flatter long-dated skew.
+  \item \textbf{Penalized SVI} passes both tests on every slice, at a cost of at most 0.10 volatility points.
+\end{itemize}
+
+\qmfigure{arbitrage}{Left: the butterfly test $g(k)$ of the SVI fits, for every second expiry. Right: the SVI total
+variance in the call wing; crossing curves are calendar arbitrage.}
+
+\section{Dupire local volatility}
+
+Dupire (1994) showed that exactly one diffusion $dS/S = (r - q)\,dt +
+\sigma_{\text{loc}}(S, t)\,dW$ reprices every
+European option of an arbitrage-free surface. With the forward-normalized call price
+$c(x, T)$ and $x = K/F_T$,
+\[
+  \sigma_{\text{loc}}^2(K, T) = \frac{2\,\partial c / \partial T}{x^2\,\partial^2 c / \partial x^2}.
+\]
+The numerator is positive when there is no calendar arbitrage. The denominator is the
+density, which is positive when
+there is no butterfly arbitrage. The formula therefore needs the penalized surface.
+Between expiries, the call price is
+linear in $T$ at fixed $k$ (Gatheral and Jacquier, 2014, section 5). A mix of 2
+arbitrage-free prices is free of
+arbitrage, so the surface stays valid between the quoted expiries.
+
+\qmfigure{local_vol}{Local volatility (solid) and implied volatility (dotted) at 3 maturities.}
+\qmtable{local_vol_check}{The at-the-money skew of the local volatility divided by that of the implied volatility, and
+the error of a local volatility Monte Carlo against the surface at the quoted strikes.}
+
+\begin{itemize}
+  \item At the money, the local volatility skew is 1.7 to 1.9 times as steep as the implied skew
+        (Table~\ref{tab:local_vol_check}). This is the classic ``rule of 2'': the implied volatility is roughly an
+        average of the local volatilities on the path from the spot to the strike.
+  \item A Monte Carlo of the local volatility model (1{,}009 time steps, 200{,}000 paths, about 11\,s) reprices the
+        quoted strikes to an RMSE of 0.03 to 0.18 volatility points, with a largest
+        error of 0.53. This tests the whole
+        chain: data, penalized SVI, interpolation in time, the Dupire formula, and the
+        simulation.
+\end{itemize}
+
+\section{Heston calibration}
+
+The Heston model has 5 parameters: the current variance $v_0$, the mean reversion speed
+$\kappa$, the long-run variance
+$\theta$, the volatility of variance $\sigma$, and the correlation $\rho$. The calibration uses 5 expiries from 1 to 16
+months (Heston cannot fit the shortest smiles; see the Fourier methods project), the
+strikes with $-0.6\sqrt{T} \le k \le 0.3\sqrt{T}$,
+and at most 20 quotes per expiry: 100 quotes. Prices come from the COS method (the
+Fourier methods project).
+
+\begin{itemize}
+  \item \textbf{Levenberg-Marquardt (LM)} is a local method. It follows the slope from one start point.
+  \item \textbf{Differential evolution (DE)} is a global method. A population of 50 parameter sets mixes and improves,
+        then a local method polishes the best one. It needs no start point.
+\end{itemize}
+
+\subsection{One day: does the optimizer matter?}
+
+\qmtable{heston_optimizers}{The 2 optimizers on 2025-08-15.}
+
+\begin{itemize}
+  \item \textbf{From a good start, the optimizer does not matter.} LM and DE reach the same RMSE (0.544 volatility
+        points) and parameters within 0.2\% (Table~\ref{tab:heston_optimizers}). LM
+        needs 20 evaluations and well
+        under 1\,s; DE needs 3{,}970 evaluations and about 15\,s.
+  \item \textbf{From a bad start, LM fails.} From 20 random starts, 8 LM runs stop at an RMSE of 1.4 to 7.4 volatility
+        points with absurd parameters. DE needs no start point.
+  \item \textbf{$\kappa$ is weakly identified} (Figure~\ref{fig:kappa_profile}). With $\kappa$ fixed anywhere from 2
+        to 8, the RMSE stays between 0.55 and 0.70, because $\sigma$ moves with $\kappa$
+        (from 1.13 to 2.46) and keeps
+        the smile almost the same. $\rho$ stays near $-0.74$.
+\end{itemize}
+
+\qmfigure{kappa_profile}{The Heston fit with $\kappa$ fixed. Left: the best RMSE. Right: $\sigma$ and $-\rho$.}
+\qmtable{kappa_profile}{The other 4 parameters and the RMSE with $\kappa$ fixed.}
+
+\subsection{Nine weeks: are the parameters stable?}
+
+DE runs once, on the first date. On each later week, LM starts from the previous week's
+fit, as a desk would do it. DE
+runs again on the last week as a check.
+
+\qmfigure{heston_weekly}{Heston parameters on 9 weekly dates.}
+\qmtable{heston_weekly}{Heston parameters and fit error on each weekly date.}
+
+\begin{itemize}
+  \item $\theta$ stays between 0.050 and 0.054, and $\rho$ between $-0.78$ and $-0.74$ (Table~\ref{tab:heston_weekly}).
+  \item $\kappa$ drifts from 2.7 to 4.1 and $\sigma$ from 1.13 to 1.56, together, along the valley of the profile in
+        Figure~\ref{fig:kappa_profile}. Their exact values therefore carry little
+        information.
+  \item $v_0$ follows the market: it jumps to 0.035 on 2025-08-01, the day SPY fell 1.9\%.
+  \item The warm-started LM takes about 0.25\,s per week. On the last week it matches a fresh DE fit (RMSE 0.5421
+        against 0.5422).
+  \item The \textbf{Feller ratio} $2\kappa\theta/\sigma^2$ is 0.17 to 0.22, so the model variance often touches zero.
+        A Heston simulation must handle this, for example with full truncation (the
+        exotic options project).
+\end{itemize}
+
+\section{What the results mean}
+
+A derivatives desk uses the volatility surface to price unquoted strikes, calculate
+Greeks, and initialize models for exotic options. A small quote error is not the only
+acceptance criterion. The surface must also avoid static arbitrage and produce stable
+sensitivities between quoted points.
+
+Raw SVI fits the observed quotes closely, but 8 of 10 slices fail the
+butterfly-arbitrage test. SSVI removes arbitrage by construction, but its error reaches
+3.54 volatility points. Penalized SVI passes both arbitrage tests with at most 0.10
+volatility points of added error. The practical choice is therefore penalized SVI,
+because it balances quote fit and safe interpolation.
+
+Heston calibration adds model risk. Levenberg--Marquardt and differential evolution
+agree from a good starting point, but local optimization fails from 8 of 20 random
+starts. The calibration process must use multiple starts or a global-search fallback. A
+low calibration error must not be treated as evidence that the parameters are uniquely
+identified.
+
+\paragraph{What I would check next} Do the fitted curves still pass the butterfly and calendar checks on a finer grid beyond the quoted
+strikes?
+
+\section{Conclusions}
+
+\begin{enumerate}
+  \item \textbf{Raw SVI} fits each expiry to 0.13 to 0.32 volatility points, but 8 of 10 fits have butterfly arbitrage
+        and 6 of 9 pairs cross, all in the call wing beyond the quotes, where a pricer
+        must extrapolate.
+  \item \textbf{SSVI} has no arbitrage by construction, but it is too rigid for SPY (up to 3.54 volatility points).
+  \item \textbf{Penalized SVI}, started from SSVI, passes the butterfly and calendar checks on the test grid at an added fitting cost below 0.10 volatility points.
+  \item \textbf{Dupire local volatility} from that surface is positive, about twice as skewed as the implied
+        volatility, and Monte Carlo reproduces the fitted surface at the quoted strikes with an RMSE of 0.03 to 0.18 volatility points per expiry.
+  \item \textbf{Heston}: LM and DE agree when LM starts well, and LM is far faster. LM fails from 8 of 20 random
+        starts, so the practical rule is DE once, then LM warm-started from the last
+        fit. $\theta$ and $\rho$ are
+        stable from week to week; $\kappa$ and $\sigma$ drift together because the data
+        cannot separate them.
+\end{enumerate}
+
+\textbf{Limits.} The surface uses one quote date, and the weekly window has only 9 dates because of the data coverage.
+The rough Bergomi model (an optional item in the plan) is not included.
+
+\end{document}

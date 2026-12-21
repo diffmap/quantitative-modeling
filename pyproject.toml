@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "qmcore"
+version = "0.1.0"
+description = "Quantitative modeling projects and the shared qmcore data pipeline."
+requires-python = ">=3.11"
+
+[tool.setuptools.packages.find]
+where = [".", "utils"]
+include = ["qmcore*", "term_structure*", "numerical_methods*", "derivatives_pricing*", "econometrics*", "risk_measurement*", "optimization*"]
+
+[tool.pytest.ini_options]
+testpaths = ["utils/qmcore", "term_structure", "numerical_methods", "derivatives_pricing", "econometrics", "risk_measurement", "optimization"]
+markers = ["network: tests that download data from the internet"]
+
+[tool.ruff]
+line-length = 100

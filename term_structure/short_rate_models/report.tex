@@ -1,0 +1,371 @@
+\documentclass[11pt]{article}
+\usepackage{../../qmreport}
+
+\qmsubject{Term structure}
+\qmtitle{Short-Rate Models}
+\qmsubtitle{How do I go from a Treasury curve to a price for a Bermudan swaption?}
+
+\begin{document}
+\qmmaketitle
+
+\begin{keyresult}[What I built]
+I fit Hull-White to the initial curve and built a trinomial tree to value the option at each
+exercise date. I checked the Bermudan price independently with Longstaff-Schwartz Monte Carlo. The
+tree gave 255.7 basis points of notional. Simulation gave 255.8 with a standard error of 0.4 basis
+points. In a separate calibration, I fit Hull-White and G2++ to synthetic swaption quotes to test
+what a second factor adds.
+\end{keyresult}
+
+\section{The problem}
+
+The curve construction, yield forecasting, and curve PCA and hedging projects describe
+the yield curve today and how it moved in the past. To price an \textbf{option on
+interest
+rates}, for example a swaption or a callable bond, we need a model of how the whole
+curve can move in the future, with
+probabilities. A \textbf{short-rate model} describes the random path of the overnight
+rate $r_t$. The price of a
+zero-coupon bond is then the expected discount along all paths:
+\[
+  P(0, T) = E\!\left[\exp\!\left(-\int_0^T r_t\,dt\right)\right].
+\]
+
+This report asks 5 questions:
+\begin{enumerate}
+  \item Can a model with 3 parameters (Vasicek, CIR) describe both the history of short rates and today's curve?
+  \item How does Hull-White fit today's curve exactly, and how accurate is its tree?
+  \item Can a one-factor model fit swaption prices for many expiries and tenors, or does it need 2 factors (G2++)?
+  \item How much is the right to choose the exercise date worth, and does the model choice change it?
+  \item How does a call right inside a bond change its interest rate risk?
+\end{enumerate}
+
+\begin{table}[H]
+\caption{The 5 models. $W$, $W_1$, $W_2$ are Brownian motions.}
+\centering\small
+\begin{tabular}{lll}
+\toprule
+Model & Dynamics & Fits today's curve \\
+\midrule
+Vasicek & $dr = \kappa(\theta - r)\,dt + \sigma\,dW$ & No \\
+CIR & $dr = \kappa(\theta - r)\,dt + \sigma\sqrt{r}\,dW$ & No \\
+Hull-White & $r = x + \varphi(t)$, $dx = -a x\,dt + \sigma\,dW$ & Yes \\
+Black-Karasinski & $\ln r = x + \varphi(t)$, $dx = -a x\,dt + \sigma\,dW$ & Yes \\
+G2++ & $r = x + y + \varphi(t)$, $dx = -a x\,dt + \sigma\,dW_1$, $dy = -b y\,dt +
+\eta\,dW_2$ & Yes \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Data}
+
+\begin{itemize}
+  \item \textbf{Today's curve}: the Federal Reserve GSW (Svensson) fit of the U.S. Treasury curve on 2024-05-02. The
+        curve is inverted: the zero rate is 5.36\% at 3 months and 4.52\% at 5 years
+        (Figure~\ref{fig:initial_curve}).
+  \item \textbf{Rate history}: weekly 3-month Treasury yields (FRED \texttt{DGS3MO}) from 1990-01-05 to 2024-04-26,
+        1{,}791 observations, converted to continuous compounding.
+  \item \textbf{Swaption matrix}: \textbf{synthetic}. No free source publishes swaption volatilities. The matrix
+        comes from G2++ with known parameters ($a = 0.6$, $\sigma = 2\%$, $b = 0.05$,
+        $\eta = 1.5\%$,
+        $\rho = -0.7$) on the real curve, plus 0.5\,bp of random noise on each quote
+        (Table~\ref{tab:swaption_matrix}). The levels, about 95 to 112\,bp, are close to the 2024 market. The results
+        of Section~\ref{sec:calibration} therefore show what each model can fit. They do
+        not describe the 2024 market.
+\end{itemize}
+
+\qmfigure{initial_curve}{The zero rate and the instantaneous forward rate on 2024-05-02.}
+
+\section{Vasicek and CIR}
+
+Both models are \textbf{affine}: $P(t, T) = A(\tau)\,e^{-B(\tau) r_t}$ with $\tau = T -
+t$, in closed form. Over a
+time step, the Vasicek rate is normal and the CIR rate is a scaled noncentral
+chi-square. Both models can therefore be
+estimated exactly by maximum likelihood, and simulated with no time-step error.
+
+\qmtable{history_fit}{Maximum likelihood estimates from the weekly 3-month yield, 1990 to 2024.}
+
+Both models find a slow mean reversion, with a half-life of about 7 years, and a
+long-run level of about 2\%
+(Table~\ref{tab:history_fit}). This is the average of a period with 2 long spells at zero rates. The estimate is weak.
+The asymptotic standard error of $\kappa$ is about 0.08, close to $\kappa$ itself. In
+short samples, maximum
+likelihood is also biased toward too much mean reversion.
+
+\textbf{Today's curve.} The next fit keeps $\sigma$ at its historical value and chooses $\kappa$, $\theta$, and $r_0$
+to match the zero rates from 3 months to 30 years. Both models get the general shape,
+but the errors reach 19\,bp at
+7 years (Figure~\ref{fig:curve_fit_errors}). This is much more than a bid-ask spread, so a dealer cannot use these
+models to price even a plain bond. Vasicek and CIR give almost the same errors, because
+the small $\sigma$ has little
+effect on the curve shape. The cure is a time-dependent drift that matches every
+discount factor: this is Hull-White.
+
+\qmfigure{curve_fit_errors}{Model zero rate minus today's zero rate, with $\sigma$ fixed at the historical estimate.}
+
+\textbf{Exact simulation.} When the Feller ratio $2\kappa\theta/\sigma^2$ is below 1, the CIR rate often comes close to
+zero. The test uses $\kappa = 0.5$, $\theta = 4\%$, $\sigma = 0.28$ (Feller ratio 0.51),
+$r_0 = 3\%$, and 4 steps over
+1 year. The Euler scheme (with $\max(r, 0)$ in the drift and the diffusion) puts 18\% of the paths below zero at year 1
+(Table~\ref{tab:cir_simulation}). 32\% of its paths go negative at some step. The CIR model does not allow negative
+rates. The exact sampler never goes below zero and has no time-step error.
+
+\qmfigure{cir_simulation}{The distribution of the CIR rate after 1 year: exact sampling and Euler with 4 steps.}
+\qmtable{cir_simulation}{Statistics of the CIR rate after 1 year, from 400{,}000 paths. The true mean is 3.39\%.}
+
+\section{Hull-White and its trinomial tree}
+
+In Hull-White the function $\varphi(t)$ is chosen so that the model reproduces every
+discount factor $P(0, T)$ of
+today's curve. Bond options then have a Black-type closed form. A European swaption is a
+sum of bond options
+(\textbf{Jamshidian's decomposition}): find the state $x^*$ where the swap is worth zero, then exercise every coupon
+bond option at the same $x^*$. A QuantLib test confirms the bond option formula to
+$10^{-12}$.
+
+For early exercise, the model runs on a \textbf{trinomial tree} of the state $x$. The
+branching turns inward at the
+top and the bottom, so the tree stays bounded. The shift at each time step comes from
+forward induction with
+Arrow-Debreu prices, so the tree reprices every discount factor of the curve. The same
+tree with $\ln r$ in place of
+$r$ gives Black-Karasinski, whose rates are always positive.
+
+\qmtable{tree_convergence}{A 2-year call on a 5-year zero-coupon bond, strike at the forward price, $a = 0.05$,
+$\sigma = 1.2\%$. The analytic price is 0.014324.}
+
+The tree reprices $P(0, 5)$ to rounding error at every size
+(Table~\ref{tab:tree_convergence}). The option error is
+below $2 \times 10^{-5}$ (0.13\% of the price) for every tree, even with 12 steps per
+year. The error does not fall
+smoothly as the step gets smaller, because the strike falls at a different place between
+the nodes for each tree.
+The lattice methods project found the same effect for stock trees.
+
+\section{One factor or two? Swaption calibration}
+\label{sec:calibration}
+
+\qmtable{swaption_matrix}{The synthetic at-the-money normal volatilities (bp per year), by option expiry and swap
+tenor.}
+
+Both models are calibrated by vega-weighted least squares on the 24 quotes. This is the
+same calibrator as in
+the Fourier methods project. The Hull-White swaption uses Jamshidian's decomposition.
+The G2++ swaption is a one-dimensional integral
+(Brigo and Mercurio, 2006, eq.~4.31), evaluated with 64 Gauss-Hermite nodes.
+
+\qmfigure{calibration_errors}{Model volatility minus market volatility (bp), for each expiry and tenor.}
+\qmtable{calibration_parameters}{The true G2++ parameters and the 2 fits.}
+
+\begin{itemize}
+  \item \textbf{G2++} recovers the true parameters closely ($\rho = -0.708$ against $-0.7$) and fits the matrix to
+        0.36\,bp RMSE, below the 0.5\,bp quote noise (Table~\ref{tab:calibration_parameters}).
+  \item \textbf{Hull-White} leaves a 2.6\,bp RMSE and misses by up to about 6\,bp
+        (Figure~\ref{fig:calibration_errors}). The errors have a clear pattern: too high for short expiries, too low
+        for the 5-year and 7-year expiries on short swaps, and too high for the 10-year
+        into 10-year swaption. One
+        mean reversion speed must serve all tenors, and the fit chooses almost none ($a
+        = 0.011$).
+  \item The cause shows in Table~\ref{tab:rate_correlation}. In Hull-White, all rates are driven by one random number,
+        so every pair of rates is perfectly correlated. In G2++, a fast factor moves
+        short rates and a slow factor
+        moves long rates. The correlation of the 1-year and 30-year rates is then 0.51.
+        The curve PCA and hedging project found 3 separate
+        factors in real curve moves.
+\end{itemize}
+
+\qmtable{rate_correlation}{The correlation of instantaneous changes in 2 zero rates.}
+
+\section{Bermudan swaption}
+
+The product is a 1-year into 5-year Bermudan payer swaption at the money (strike
+4.48\%). On each anniversary from year
+1 to year 5, the holder can enter a swap that pays fixed until year 6. The model is the calibrated Hull-White.
+
+The \textbf{tree} rolls the swap and the option back together, and takes the larger of
+the exercise value and the
+continuation value on each exercise date. \textbf{Longstaff-Schwartz} simulates exact
+paths of $x$ and of the discount
+factor, and estimates the continuation value by a regression on a cubic polynomial in
+$x$. The regression uses one set
+of 400{,}000 paths. The price comes from a second, independent set that follows the
+fitted rule, so it is low-biased
+apart from noise.
+
+\qmtable{bermudan_prices}{Prices in bp of notional. The Europeans exercise on one date only.}
+
+The Bermudan is worth 255.7\,bp on the tree and $255.8 \pm 0.4$\,bp by
+Longstaff-Schwartz
+(Table~\ref{tab:bermudan_prices}). The 2 methods agree within the Monte Carlo error. The most valuable single
+European (exercise at year 2) is worth 190.2\,bp, so the choice of the date adds 66\,bp.
+Under the fitted rule, 25\%
+of the paths exercise at year 1 and 7\% at year 5.
+
+\textbf{Model risk.} Black-Karasinski on the same tree is calibrated so that its 1-year into 5-year European price
+equals the Hull-White price. This needs a lognormal volatility of 0.249. Both models
+then agree on the calibration
+quote.
+
+\qmfigure{model_risk}{Black-Karasinski minus Hull-White prices, after both models fit the same at-the-money European.}
+\qmtable{model_risk}{Prices in bp of notional for strikes around the at-the-money rate.}
+
+At the money, the Bermudans also agree, within 1\,bp (Table~\ref{tab:model_risk}). Away
+from the money, the 2 models
+differ by up to 27\,bp of notional, which is 36\% of the Hull-White price at +150\,bp.
+In Black-Karasinski the rate is
+lognormal, so its absolute volatility rises when rates rise. A payer swaption with a
+high strike pays only when rates
+have risen, so it is worth more under Black-Karasinski. A fit to one quote does not fix
+the price of a different
+product. A dealer therefore calibrates to the swaptions closest to the product: here,
+the Europeans with the same end
+date and the same strike.
+
+\section{Callable bond}
+
+A 10-year bond with a 4.5\% annual coupon can be called (repaid at par) by the issuer on
+each coupon date from year 2.
+The issuer calls when rates fall, which is when the bond would gain value.
+Figure~\ref{fig:callable_bond} moves the
+whole curve in parallel and prices the bond with and without the call on the Hull-White
+tree.
+
+\qmfigure{callable_bond}{The price of the 10-year bond, with and without the call, after a parallel curve shift.}
+\qmtable{callable_bond}{Effective duration and convexity from $\pm 25$\,bp shifts.}
+
+\begin{itemize}
+  \item At today's curve, the call right is worth 4.6 points: 94.16 against 98.78 (Table~\ref{tab:callable_bond}).
+  \item After a 200\,bp fall in rates, the straight bond rises to 116.71, but the callable bond only to 102.20. The
+        issuer would call a bond that trades far above par.
+  \item The effective duration falls from 8.26 to 5.34. The effective convexity changes sign, from $+76.6$ to
+        $-120.7$. With \textbf{negative convexity}, the price gains less when rates fall than it loses when rates rise.
+        Mortgage-backed securities show the same effect, because home owners refinance
+        when rates fall.
+  \item A risk system that uses the straight-bond duration for the callable bond overstates its rate risk by 55\%.
+\end{itemize}
+
+\section{Bond options under multiscale stochastic volatility}
+
+The models above have a constant rate volatility. Fouque, Papanicolaou, Sircar and
+S{\o}lna (2011, chapter 12) let the
+volatility of the Vasicek short rate depend on a fast mean-reverting factor and a slowly
+varying factor,
+$dr = a(\bar r - r)\,dt + f(Y_t, Z_t)\,dW_t$. To first order, a contract with payoff $h(P(T, r; T_0))$ costs
+$Q_0 + Q_1$. $Q_0$ is the Vasicek price at the reduced parameters $(a, \bar r^\star, \sigma^\star)$. $Q_1$ solves the
+Vasicek pricing equation with a source and the terminal value of (12.109):
+\begin{gather*}
+  \mathcal{L}_V Q_1 = -\mathcal{H}Q_0, \qquad Q_1(T) = h'(P_0)\,D(T_0 - T)\,P_0, \\
+  \mathcal{H} = V_3\partial_x^3 + V_{0\sigma}\partial_\sigma + V_{0r}\partial_{\bar r}
+               + V_{1\sigma}\partial_x\partial_\sigma + V_{1r}\partial_x\partial_{\bar r}.
+\end{gather*}
+$D P_0$ is the correction of the underlying bond. For the bond, $\mathcal{H}P_0 = h(\tau)P_0$, so $D$ is the integral
+of $h(\tau) = -V_3B^3 + (V_{0\sigma} - V_{1\sigma}B)\,\partial_\sigma\ln A + (V_{0r} -
+V_{1r}B)\,\partial_{\bar r}\ln A$.
+The book states the problem (section 12.5.4) but omits the solution for options. It also
+claims that the 6
+yield-curve parameters are sufficient, but the reduction to these 6 uses the form
+$Ae^{-Bx}$ of the bond price. The
+code therefore uses the 5 source parameters of (12.58), as section 12.2.8 of the book
+does for other contracts.
+
+The same source problem prices contracts that the book does not treat:
+\begin{itemize}
+  \item \textbf{Bermudan and American options}: in the exercise region of $Q_0$, the option is worth the exercise
+        value $h(P)$. $Q_1$ is then the correction of the exercise value, $h'(P_0)DP_0$,
+        not 0 as for an equity put.
+  \item \textbf{A knock-out barrier} on the bond price is a level of the short rate. $Q_0 = Q_1 = 0$ there.
+\end{itemize}
+The equation is solved by Crank-Nicolson on a grid in $r$. The derivatives
+$\partial_\sigma$ and $\partial_{\bar r}$
+are central differences of 5 leading solutions.
+
+\textbf{Reference model.} A model with a fast mean-reverting CIR variance,
+$dr = a(\bar r - r)\,dt + \sqrt{v}\,dW_0$ and $dv = \kappa(\theta - v)\,dt + \xi\sqrt{v}\,dW_1$, is affine: its bond
+price $e^{\alpha - Br - Cv}$ follows from Riccati equations. As for fast Heston, its
+first-order limit has
+$\sigma^\star = \sqrt\theta$ and $V_3 = \rho\xi\theta/(2\kappa)$. The parameters are $a = 0.3$, $\bar r = 0.05$,
+$\theta = 10^{-4}$ (1\% volatility), $\xi = 0.005\sqrt{2\kappa}$, $\rho = -0.5$, and $r_0 = 0.04$. Vasicek paths at
+$\sigma^\star$ use the same rate shocks, so the mean difference of the discounted payoffs estimates the price
+difference that $Q_1$ predicts, with a small variance. The paths store only the expiry
+and the exercise dates, so the
+memory does not grow with the number of time steps.
+
+\qmtable{sv_bond_options}{Options with expiry 1 year on a 5-year zero-coupon bond, $\kappa = 80$, 50{,}000 paths with
+common shocks, Euler steps of $1/1600$ year. Q0 per 100 of face value, Q1 and MC in bp
+of face value. MC diff.: the stochastic-volatility price minus the Vasicek price (Monte
+Carlo), with its standard error (s.e.).
+The Bermudan has 4 exercise dates (0.25 to 1 year) and uses Longstaff-Schwartz on both
+models. No Monte Carlo reference is computed for the American put.}
+
+\qmfigure{sv_bond_options}{Left: $Q_1$ of puts against the strike. Right: the exact bond price of the reference model
+against the first-order correction $D$ for 3 values of $\kappa$; the curves overlap.}
+
+\begin{itemize}
+  \item \textbf{Bonds.} $D$ agrees with the exact affine bond price within 1\% at $\kappa = 80$ and 320, and it halves
+        when $\kappa$ grows by 4 (order $\sqrt\varepsilon$)
+        (Figure~\ref{fig:sv_bond_options}).
+  \item \textbf{European puts.} $Q_1$ agrees with the Monte Carlo difference within 0.0, 0.3, and 0.1 standard errors
+        (Table~\ref{tab:sv_bond_options}). It is $-0.71$ to $+0.82$\,bp of face value and changes sign with the
+        strike.
+  \item \textbf{Knock-out call} (out when $r$ reaches 5.5\%). Within 0.5 standard errors.
+  \item \textbf{Bermudan put.} $Q_1 = +0.14$\,bp against $-0.08 \pm 0.11$\,bp (2.1 standard errors). An independent run
+        (the test) gives $+0.16 \pm 0.11$\,bp, and the pooled estimate $+0.04 \pm 0.08$\,bp is 1.3 standard errors
+        from $Q_1$. With 50{,}000 paths the noise is as large as the correction, so this
+        check is weak.
+  \item \textbf{American put.} For strikes above approximately 0.81 the put is exercised at once, because the 5-year bond
+        trades near 0.80. $Q_1$ is then only the correction of the bond price
+        ($-0.005$\,bp at $K = 0.835$).
+\end{itemize}
+
+For a rate volatility of 1\%, the first-order corrections are less than 1\,bp of face
+value. The corrections here come
+from the fast factor only. The slow parameters would need swaption or cap volatilities,
+which the repository does not
+have.
+
+\section{What the results mean}
+
+A rate-derivatives desk needs a model for future curve movements, not only today's
+discount curve. The model affects swaption prices, callable-bond values, Bermudan
+exercise decisions, and hedge ratios.
+
+Vasicek and CIR have curve errors up to 19 basis points when used without a
+curve-fitting extension. Hull--White fits the curve but leaves a 2.6-basis-point error
+in the synthetic swaption matrix. G2++ fits the two-factor synthetic matrix. Hull--White
+and Black--Karasinski differ by up to 27 basis points away from the money for a Bermudan
+swaption. A callable bond's duration falls from 8.3 to 5.3.
+
+\paragraph{What I would check next} Does the two-factor calibration advantage persist with observed swaption quotes in place of the
+synthetic grid?
+
+\section{Conclusions}
+
+\begin{enumerate}
+  \item \textbf{Vasicek and CIR} are useful for intuition and for exact estimation and simulation. They cannot fit
+        today's curve: the errors reach 19\,bp. Their historical mean reversion is weak
+        (half-life about 7 years) and
+        has a large standard error.
+  \item For CIR with a Feller ratio below 1, use \textbf{exact simulation}. Euler gives negative rates on 18\% of the
+        paths after 1 year with 4 steps.
+  \item \textbf{Hull-White} fits the curve exactly, has closed-form swaptions, and its tree prices a bond option to
+        about $10^{-5}$ in a few milliseconds.
+  \item \textbf{One factor is not enough} for a full swaption matrix. Hull-White leaves a 2.6\,bp RMSE with a clear
+        pattern. G2++ fits the synthetic matrix to the quote noise and recovers its
+        parameters.
+  \item For a \textbf{Bermudan swaption}, the tree and Longstaff-Schwartz agree within 0.4\,bp. Hull-White and
+        Black-Karasinski agree at the money but differ by up to 27\,bp away from it,
+        after a fit to the same quote.
+  \item A \textbf{callable bond} has negative convexity. The call right cuts its duration from 8.3 to 5.3.
+  \item With \textbf{multiscale stochastic volatility}, the first-order corrections of bond options, including
+        Bermudan, American, and knock-out options, agree with a fast
+        stochastic-volatility model within the Monte
+        Carlo noise. With a 1\% rate volatility they are less than 1\,bp of face value.
+\end{enumerate}
+
+\textbf{Limits.} The swaption matrix is synthetic, so the calibration results do not describe the 2024 market. Only
+at-the-money quotes are used, so no model is tested on the smile (a planned project
+covers it). All swaps have annual fixed
+payments and a floating leg priced from the same curve (no separate SOFR discount
+curve).
+
+\end{document}

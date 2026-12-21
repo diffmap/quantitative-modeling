@@ -1,0 +1,150 @@
+\documentclass[11pt]{article}
+\usepackage{../../qmreport}
+
+\qmsubject{Risk measurement}
+\qmtitle{Market Risk: VaR and Expected Shortfall}
+\qmsubtitle{How do I build a portfolio loss forecast and check where it breaks down?}
+
+\begin{document}
+\qmmaketitle
+
+\begin{keyresult}[What I built]
+I estimated value at risk for five ETFs using historical simulation, filtered historical
+simulation, and a normal model. I used the Kupiec test to check breach frequency and the
+Christoffersen independence test to check timing. Historical simulation gave 47 breaches of 99\%
+value at risk against 44.3 expected, but the breaches clustered. I also calculated stressed
+expected shortfall and tested delta-normal and delta-gamma approximations against full revaluation
+for a short straddle.
+\end{keyresult}
+
+\section{The problem}
+
+A bank must state how much its trading book can lose in one day, and must prove that the
+number is right.
+\textbf{Value at Risk} (VaR$_q$) is the loss exceeded on a fraction $1-q$ of days. \textbf{Expected shortfall}
+(ES$_q$) is the mean loss on those days; the Basel FRTB rules use ES at 97.5\% for capital. A \textbf{backtest}
+compares the forecasts with the losses that followed.
+
+\section{Portfolio and methods}
+
+\qmtable{portfolio}{The portfolio, rebalanced daily to fixed weights. Data from 2007-04-12 to 2026-11-18.}
+
+Three methods forecast the 1-day VaR and ES at 97.5\% and 99\% from the last 500 days:
+\begin{itemize}
+  \item \textbf{Historical simulation (HS)}: the empirical quantile and tail mean of the last 500 losses.
+  \item \textbf{Parametric normal}: $\mathrm{VaR} = \sigma_{t+1}z_q$ with the RiskMetrics EWMA volatility
+        ($\lambda = 0.94$). For fixed weights this equals the delta-normal $w^\top\Sigma w$ form.
+  \item \textbf{Filtered HS}: divide each past loss by its EWMA volatility, take the empirical quantile, and scale it by
+        tomorrow's volatility.
+\end{itemize}
+
+\section{Backtests}
+
+\qmtable{coverage_tests}{Breaches over 4,434 days (2009-04-06 to 2026-11-18), with Kupiec p-values for the breach count,
+breach count, Christoffersen independence p-values, and the realized-to-forecast ES
+ratio on VaR breach days.}
+
+\begin{itemize}
+  \item \textbf{Parametric normal has too many breaches}: 93 at 99\% against 44.3 expected. The EWMA volatility reacts
+        fast, but the normal tail is too thin.
+  \item \textbf{HS has a breach count close to expectation} (47 against 44.3 at 99\%), \textbf{but breaches cluster}
+        (Christoffersen $p < 0.001$). HS changes slowly, so in a crisis it is breached day after day: 8 times at 99\%
+        from 2020-02-20 to 2020-03-31.
+  \item \textbf{Filtered HS} has 53 breaches against 44.3 expected. Its breaches are less clustered than those of HS,
+        but still cluster at 99\%: the EWMA volatility lags a sudden jump.
+  \item \textbf{ES exceedance ratio}: HS is 1.041, filtered HS is 1.010, and normal is 1.158. Average breach losses
+        exceed forecast ES in all 3 methods, most for normal. The ratio is descriptive
+        and has no p-value.
+\end{itemize}
+
+\qmfigure{covid_2020}{99\% VaR forecasts and daily losses in the 2020 sell-off.}
+
+\qmtable{traffic_light}{Basel traffic light by calendar year: the number of 99\% breaches and the zone (G, Y, R).}
+
+Filtered HS is green in 13 of the 16 full years and never red
+(Table~\ref{tab:traffic_light}). HS is red in 2020 with 10
+breaches. Parametric normal is yellow in 10 years and red in 2020.
+
+\section{FRTB expected shortfall with liquidity horizons}
+
+Under FRTB (MAR33), each risk factor has a liquidity horizon $LH$. With
+$\mathrm{ES}_T(P, j)$ the 10-day ES when only
+the factors with horizon $LH_j$ or longer move,
+\[
+\mathrm{ES} = \sqrt{\mathrm{ES}_T(P)^2 + \sum_{j\ge2}\Big(\mathrm{ES}_T(P,j)\sqrt{\tfrac{LH_j - LH_{j-1}}{T}}\Big)^2},
+\qquad T = 10.
+\]
+Here each ETF is one risk factor (a simplification: HYG also carries interest-rate
+risk), and the 10-day ES is the
+1-day historical ES at 97.5\% times $\sqrt{10}$.
+
+\qmtable{frtb_es}{FRTB ES (\% of the portfolio) on the last 250 days and on the worst 250-day window.}
+
+The worst 250-day window ends on 2020-06-11. Its 10-day ES (13.19\%) is about 2.5 times
+that of the last 250 days
+(5.31\%), which is why FRTB calibrates to stress. The liquidity add-on is small here (4.9\% and 2.3\%), because only
+20\% of the portfolio has a horizon above 10 days. A credit-heavy book would have a much larger add-on: the 60-day
+horizon counts the credit risk for 5 more blocks of 10 days.
+
+\section{VaR of an option position}
+
+The position is a short 1-month at-the-money straddle on 100 USD of SPY, with the VIX on
+2026-11-17 (25.46\%) as the
+volatility. Its delta is $-0.06$ and its gamma is $-0.108$. With $\Delta V \approx
+\delta\,\Delta S +
+\tfrac12\gamma\,\Delta S^2$ and normal $\Delta S$, the cumulants of $\Delta V$ are exact. The Cornish-Fisher expansion
+corrects the normal quantile $z$ for the skewness $S$ and excess kurtosis $K$:
+\[
+z_{CF} = z + \tfrac{(z^2-1)S}{6} + \tfrac{(z^3-3z)K}{24} - \tfrac{(2z^3-5z)S^2}{36}.
+\]
+
+\qmtable{option_var}{99\% VaR of the short straddle (USD per 100 USD of SPY), with the skewness and excess kurtosis of
+the delta-gamma P\&L.}
+
+\qmfigure{straddle_pnl}{The 10-day P\&L of the straddle by full revaluation and by the delta-gamma formula. The dotted
+lines are 3 of the VaR estimates.}
+
+\begin{itemize}
+  \item \textbf{Delta-normal fails}: 0.21 and 0.68, against 0.87 and 7.40 by full revaluation. It misses the gamma loss.
+  \item \textbf{Delta-gamma normal is too low} (0.64 and 6.02): the P\&L has skewness $-2.8$ and excess kurtosis 12.
+  \item \textbf{Cornish-Fisher} gives 1.04 and 9.75, within 5\% of the delta-gamma Monte Carlo values (1.00 and 9.33).
+  \item \textbf{The quadratic model is too pessimistic} at 10 days (9.33 against 7.40). It leaves out the time decay that
+        a short option earns (1.61 per 100 USD in 10 days), and the gamma falls as the
+        price moves away from the strike.
+\end{itemize}
+
+\section{What the results mean}
+
+A market-risk team needs a daily loss limit that reacts to changing volatility and
+remains credible during stress. Breach frequency and breach independence measure
+different controls.
+
+Parametric normal VaR produces 93 breaches at 99\% against 44.3 expected. Historical
+simulation passes the total-count test but its breaches cluster during the 2020
+sell-off. Filtered historical simulation produces 53 breaches, passes Kupiec, and has
+the best traffic-light record, but it still fails the 99\% independence test.
+
+The stressed 10-day expected shortfall is 13.19\% versus 5.31\% for the current window.
+For the short straddle, delta-normal VaR is 0.68 versus 7.40 from full revaluation at 10
+days. Cornish--Fisher is within 5\% of delta-gamma Monte Carlo, but the quadratic model
+still differs from full revaluation because it omits changing gamma and time decay.
+
+\paragraph{What I would check next} How do stressed expected shortfall and the clustering of VaR breaches change when I shift the stress
+window?
+
+\section{Conclusions}
+
+\begin{enumerate}
+  \item The number of breaches is not enough: HS passes Kupiec but fails the independence test.
+  \item Filtered HS has the best traffic-light record, but no method passes independence at 99\%.
+  \item Parametric normal has about twice the expected 99\% breaches.
+  \item FRTB ES depends mainly on the stress period; the liquidity add-on is small for liquid ETFs.
+  \item For options, delta-normal VaR fails. Cornish-Fisher fixes the quantile of the delta-gamma model, but over 10
+        days the quadratic model itself is far from full revaluation.
+\end{enumerate}
+
+\textbf{Limits.} The ES exceedance ratio is descriptive and does not test forecast uncertainty. The FRTB calculation
+maps each ETF to one risk factor and scales 1-day ES by $\sqrt{10}$. The option example
+holds the volatility fixed.
+
+\end{document}
